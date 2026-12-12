@@ -8,7 +8,8 @@ const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const TAGS = ['알페스', '나페스', '127', 'DREAM', 'WayV', 'WISH'];
 const MAX_CLIENTS = 5000;
-const PUBLIC = path.join(__dirname, 'public');
+// public 폴더가 있으면 그 안에서, 없으면(파일을 한 층에 올린 경우) 같은 폴더에서 화면 파일을 찾아요
+const PUBLIC = fs.existsSync(path.join(__dirname, 'public')) ? path.join(__dirname, 'public') : __dirname;
 
 // id -> { id, res, state: 'idle'|'wait'|'chat', tags, nick, p, since, partner, times }
 const clients = new Map();
