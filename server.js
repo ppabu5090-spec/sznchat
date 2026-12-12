@@ -35,7 +35,7 @@ function ipOf(req) {
 }
 
 // ───────────── 채팅 ─────────────
-// id -> { id, res, state, mode, tags, nick, p, since, room, k, times, photoTimes, typeAt }
+// id -> { id, res, state, tags, nick, p, since, room, k, times, photoTimes, typeAt }
 const clients = new Map();
 
 function has(a, b, list) { return list.some(t => a.tags.includes(t) && b.tags.includes(t)); }
@@ -45,7 +45,7 @@ function overlap(a, b) { return a.tags.filter(t => b.tags.includes(t)).length; }
 
 function waitingCountFor(c) {
   let n = 0;
-  for (const o of clients.values()) if (o !== c && o.state === 'wait' && o.mode === c.mode && compat(c, o)) n++;
+  for (const o of clients.values()) if (o !== c && o.state === 'wait' && compat(c, o)) n++;
   return n;
 }
 
@@ -61,37 +61,17 @@ function createRoom(members) {
   members.forEach(m => { m.room = room; });
   for (const m of room.members) {
     send(m, 'matched', {
-      mode: room.members.length, me: m.k,
+      me: m.k,
       others: room.members.filter(o => o !== m).map(o => ({ k: o.k, nick: o.dn, tags: o.tags, p: o.p }))
     });
   }
 }
 
 function tryMatch(c) {
-  const pool = [...clients.values()].filter(o => o !== c && o.state === 'wait' && o.mode === c.mode && compat(c, o));
+  const pool = [...clients.values()].filter(o => o !== c && o.state === 'wait' && compat(c, o));
   if (!pool.length) return false;
-  if (c.mode === 2) {
-    pool.sort((a, b) => overlap(c, b) - overlap(c, a) || a.since - b.since);
-    createRoom([pool[0], c]);
-    return true;
-  }
-  // 4인: 서로 모두 호환되는 3명을 오래 기다린 순서로 찾기
-  pool.sort((a, b) => a.since - b.since);
-  const cand = pool.slice(0, 40);
-  const pick = [];
-  const dfs = start => {
-    if (pick.length === 3) return true;
-    for (let i = start; i < cand.length; i++) {
-      if (pick.every(p => compat(p, cand[i]))) {
-        pick.push(cand[i]);
-        if (dfs(i + 1)) return true;
-        pick.pop();
-      }
-    }
-    return false;
-  };
-  if (!dfs(0)) return false;
-  createRoom([...pick, c]);
+  pool.sort((a, b) => overlap(c, b) - overlap(c, a) || a.since - b.since);
+  createRoom([pool[0], c]);
   return true;
 }
 
@@ -99,13 +79,12 @@ function leaveRoom(c, reason) {
   const room = c.room;
   c.room = null; c.state = 'idle';
   if (!room) return;
-  room.members = room.members.filter(m => m !== c);
-  if (room.members.length < 2) {
-    for (const r of room.members) { r.room = null; r.state = 'idle'; send(r, 'ended', { reason }); }
-    room.members = [];
-  } else {
-    for (const r of room.members) send(r, 'left', { k: c.k, nick: c.dn, remain: room.members.length });
+  for (const r of room.members) {
+    if (r === c) continue;
+    r.room = null; r.state = 'idle';
+    send(r, 'ended', { reason });
   }
+  room.members = [];
 }
 
 function dropClient(c) {
@@ -275,7 +254,7 @@ const server = http.createServer((req, res) => {
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no'
     });
-    const c = { id: crypto.randomBytes(16).toString('hex'), res, state: 'idle', mode: 2, tags: [], nick: '', p: {}, since: 0, room: null, k: 0, times: [], photoTimes: [], typeAt: 0 };
+    const c = { id: crypto.randomBytes(16).toString('hex'), res, state: 'idle', tags: [], nick: '', p: {}, since: 0, room: null, k: 0, times: [], photoTimes: [], typeAt: 0 };
     clients.set(c.id, c);
     res.write('retry: 2000\n\n');
     send(c, 'hello', { id: c.id, online: clients.size });
@@ -298,7 +277,6 @@ const server = http.createServer((req, res) => {
         const tags = Array.isArray(body.tags) ? [...new Set(body.tags.filter(t => TAGS.includes(t)))] : [];
         if (!tags.some(t => G1.includes(t)) || !tags.some(t => G2.includes(t))) return res.writeHead(400).end();
         const p = body.p || {};
-        c.mode = body.mode === 4 ? 4 : 2;
         c.tags = tags;
         c.nick = clean(body.nick, 24) || '익명';
         c.p = { a: clean(p.a, 20), b: clean(p.b, 20), c: clean(p.c, 20), cp: '', mine: '' };
