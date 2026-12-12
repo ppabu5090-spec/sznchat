@@ -6,60 +6,115 @@ const path = require('path');
 const crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
-const TAGS = ['알페스', '나페스', '127', 'DREAM', 'WayV', 'WISH'];
+const G1 = ['알페스', '나페스'];
+const G2 = ['127', 'DREAM', 'WayV', 'WISH'];
+const TAGS = [...G1, ...G2];
 const MAX_CLIENTS = 5000;
 // public 폴더가 있으면 그 안에서, 없으면(파일을 한 층에 올린 경우) 같은 폴더에서 화면 파일을 찾아요
 const PUBLIC = fs.existsSync(path.join(__dirname, 'public')) ? path.join(__dirname, 'public') : __dirname;
+const DATA_FILE = path.join(__dirname, 'data', 'board.json');
+const SALT = process.env.BOARD_SALT || 'szn-board';
 
-// id -> { id, res, state: 'idle'|'wait'|'chat', tags, nick, p, since, partner, times }
-const clients = new Map();
-
+// ───────────── 공통 도우미 ─────────────
 function clean(v, n) {
   return typeof v === 'string'
     ? v.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁯﻿]/g, '').trim().slice(0, n)
     : '';
 }
+function cleanMulti(v, n) { // 줄바꿈은 허용
+  return typeof v === 'string'
+    ? v.replace(/\r/g, '').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f​-‏‪-‮⁠-⁯﻿]/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, n)
+    : '';
+}
 function send(c, event, data) {
   try { c.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch (e) { /* 연결 종료됨 */ }
 }
+function ipOf(req) {
+  const xf = (req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return xf || req.socket.remoteAddress || '';
+}
+
+// ───────────── 채팅 ─────────────
+// id -> { id, res, state, mode, tags, nick, p, since, room, k, times, photoTimes, typeAt }
+const clients = new Map();
+
+function has(a, b, list) { return list.some(t => a.tags.includes(t) && b.tags.includes(t)); }
+// 알페스/나페스 중 겹치는 게 있고, 127/DREAM/WayV/WISH 중에서도 겹치는 게 있어야 매칭
+function compat(a, b) { return has(a, b, G1) && has(a, b, G2); }
 function overlap(a, b) { return a.tags.filter(t => b.tags.includes(t)).length; }
 
 function waitingCountFor(c) {
   let n = 0;
-  for (const o of clients.values()) if (o !== c && o.state === 'wait' && overlap(c, o) > 0) n++;
+  for (const o of clients.values()) if (o !== c && o.state === 'wait' && o.mode === c.mode && compat(c, o)) n++;
   return n;
 }
 
-function tryMatch(c) {
-  let best = null, bestOv = 0;
-  for (const o of clients.values()) {
-    if (o === c || o.state !== 'wait') continue;
-    const ov = overlap(c, o);
-    if (ov === 0) continue;
-    if (ov > bestOv || (ov === bestOv && o.since < best.since)) { best = o; bestOv = ov; }
+function createRoom(members) {
+  const used = new Set();
+  members.forEach((m, i) => {
+    m.state = 'chat'; m.k = i; m.room = { members };
+    let dn = m.nick;
+    if (used.has(dn)) dn = dn + '·' + (i + 1);
+    used.add(dn); m.dn = dn;
+  });
+  const room = { members: members.slice() };
+  members.forEach(m => { m.room = room; });
+  for (const m of room.members) {
+    send(m, 'matched', {
+      mode: room.members.length, me: m.k,
+      others: room.members.filter(o => o !== m).map(o => ({ k: o.k, nick: o.dn, tags: o.tags, p: o.p }))
+    });
   }
-  if (!best) return false;
-  c.state = best.state = 'chat';
-  c.partner = best; best.partner = c;
-  send(c, 'matched', { nick: best.nick, tags: best.tags, p: best.p });
-  send(best, 'matched', { nick: c.nick, tags: c.tags, p: c.p });
+}
+
+function tryMatch(c) {
+  const pool = [...clients.values()].filter(o => o !== c && o.state === 'wait' && o.mode === c.mode && compat(c, o));
+  if (!pool.length) return false;
+  if (c.mode === 2) {
+    pool.sort((a, b) => overlap(c, b) - overlap(c, a) || a.since - b.since);
+    createRoom([pool[0], c]);
+    return true;
+  }
+  // 4인: 서로 모두 호환되는 3명을 오래 기다린 순서로 찾기
+  pool.sort((a, b) => a.since - b.since);
+  const cand = pool.slice(0, 40);
+  const pick = [];
+  const dfs = start => {
+    if (pick.length === 3) return true;
+    for (let i = start; i < cand.length; i++) {
+      if (pick.every(p => compat(p, cand[i]))) {
+        pick.push(cand[i]);
+        if (dfs(i + 1)) return true;
+        pick.pop();
+      }
+    }
+    return false;
+  };
+  if (!dfs(0)) return false;
+  createRoom([...pick, c]);
   return true;
 }
 
-function endChat(c, reason) {
-  const o = c.partner;
-  c.partner = null; c.state = 'idle';
-  if (o) {
-    o.partner = null; o.state = 'idle';
-    send(o, 'ended', { reason });
+function leaveRoom(c, reason) {
+  const room = c.room;
+  c.room = null; c.state = 'idle';
+  if (!room) return;
+  room.members = room.members.filter(m => m !== c);
+  if (room.members.length < 2) {
+    for (const r of room.members) { r.room = null; r.state = 'idle'; send(r, 'ended', { reason }); }
+    room.members = [];
+  } else {
+    for (const r of room.members) send(r, 'left', { k: c.k, nick: c.dn, remain: room.members.length });
   }
 }
 
 function dropClient(c) {
   if (!clients.has(c.id)) return;
-  if (c.state === 'chat') endChat(c, 'left');
+  if (c.state === 'chat') leaveRoom(c, 'left');
   clients.delete(c.id);
 }
+
+function others(c) { return c.room ? c.room.members.filter(m => m !== c) : []; }
 
 function broadcastStats() {
   const online = clients.size;
@@ -70,23 +125,122 @@ function broadcastStats() {
 setInterval(broadcastStats, 4000);
 setInterval(() => { for (const c of clients.values()) { try { c.res.write(': ping\n\n'); } catch (e) {} } }, 20000);
 
-function readJSON(req, res, cb) {
+// ───────────── 사찾 공간 (익명 게시판) ─────────────
+let board = { posts: [] };
+try { board = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); if (!Array.isArray(board.posts)) board = { posts: [] }; } catch (e) { /* 새로 시작 */ }
+let saveT = null;
+function saveBoard() {
+  clearTimeout(saveT);
+  saveT = setTimeout(() => {
+    try { fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true }); fs.writeFileSync(DATA_FILE, JSON.stringify(board)); } catch (e) { /* 저장 실패해도 계속 동작 */ }
+  }, 2000);
+}
+const tokOf = uid => crypto.createHash('sha256').update(SALT + uid).digest('hex').slice(0, 24);
+const rid = () => crypto.randomBytes(6).toString('hex');
+const lastAct = new Map(); // 'post:tok' -> time
+function limited(key, ms) {
+  const now = Date.now();
+  if (now - (lastAct.get(key) || 0) < ms) return true;
+  lastAct.set(key, now);
+  return false;
+}
+setInterval(() => { const now = Date.now(); for (const [k, t] of lastAct) if (now - t > 120000) lastAct.delete(k); }, 60000);
+
+function boardApi(url, body, req, res) {
+  const uid = typeof body.uid === 'string' && /^[a-f0-9]{32}$/.test(body.uid) ? body.uid : null;
+  if (!uid) return res.writeHead(400).end();
+  const tok = tokOf(uid), ip = ipOf(req);
+  const json = (obj, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+  const findPost = id => board.posts.find(p => p.id === id && !p.hidden);
+
+  if (url === '/board/list') {
+    const posts = board.posts.filter(p => !p.hidden).sort((a, b) => b.t - a.t).slice(0, 50).map(p => ({
+      id: p.id, title: p.title, nick: p.nick, t: p.t, preview: p.body.slice(0, 60),
+      n: p.comments.filter(c => !c.hidden).length, mine: p.tok === tok
+    }));
+    return json({ posts });
+  }
+  if (url === '/board/get') {
+    const p = findPost(clean(body.id, 20));
+    if (!p) return json({ error: 'gone' }, 404);
+    const anon = new Map();
+    const comments = p.comments.filter(c => !c.hidden).map(c => {
+      let label = '글쓴이';
+      if (c.tok !== p.tok) { if (!anon.has(c.tok)) anon.set(c.tok, anon.size + 1); label = '익명' + anon.get(c.tok); }
+      return { id: c.id, body: c.body, t: c.t, label, mine: c.tok === tok };
+    });
+    return json({ post: { id: p.id, title: p.title, body: p.body, nick: p.nick, t: p.t, mine: p.tok === tok }, comments });
+  }
+  if (url === '/board/post') {
+    const title = clean(body.title, 40), text = cleanMulti(body.body, 500), nick = clean(body.nick, 24);
+    if (!title || !text) return res.writeHead(400).end();
+    if (limited('post:' + tok, 20000) || limited('postip:' + ip, 8000)) return res.writeHead(429).end();
+    const post = { id: rid(), tok, title, body: text, nick: nick || '익명', t: Date.now(), reports: [], hidden: false, comments: [] };
+    board.posts.push(post);
+    if (board.posts.length > 500) board.posts.sort((a, b) => b.t - a.t), board.posts.length = 500;
+    saveBoard();
+    return json({ id: post.id });
+  }
+  if (url === '/board/comment') {
+    const p = findPost(clean(body.id, 20));
+    const text = cleanMulti(body.body, 200);
+    if (!p || !text) return res.writeHead(p ? 400 : 404).end();
+    if (p.comments.length >= 200) return res.writeHead(409).end();
+    if (limited('cmt:' + tok, 4000) || limited('cmtip:' + ip, 2000)) return res.writeHead(429).end();
+    p.comments.push({ id: rid(), tok, body: text, t: Date.now(), reports: [], hidden: false });
+    saveBoard();
+    return json({ ok: 1 });
+  }
+  if (url === '/board/delete') {
+    const id = clean(body.id, 20), cid = clean(body.cid, 20);
+    const idx = board.posts.findIndex(p => p.id === id);
+    if (idx < 0) return res.writeHead(404).end();
+    const p = board.posts[idx];
+    if (cid) {
+      const ci = p.comments.findIndex(c => c.id === cid && c.tok === tok);
+      if (ci < 0) return res.writeHead(403).end();
+      p.comments.splice(ci, 1);
+    } else {
+      if (p.tok !== tok) return res.writeHead(403).end();
+      board.posts.splice(idx, 1);
+    }
+    saveBoard();
+    return json({ ok: 1 });
+  }
+  if (url === '/board/report') {
+    const p = findPost(clean(body.id, 20));
+    if (!p) return res.writeHead(404).end();
+    const cid = clean(body.cid, 20);
+    const target = cid ? p.comments.find(c => c.id === cid) : p;
+    if (!target) return res.writeHead(404).end();
+    if (!target.reports.includes(tok)) target.reports.push(tok);
+    if (target.reports.length >= 3) target.hidden = true; // 서로 다른 3명이 신고하면 숨김
+    saveBoard();
+    return json({ ok: 1 });
+  }
+  res.writeHead(404).end();
+}
+
+// ───────────── HTTP ─────────────
+function readJSON(req, res, limit, cb) {
   let size = 0; const chunks = [];
   req.on('data', d => {
     size += d.length;
-    if (size > 4096) { res.writeHead(413).end(); req.destroy(); return; }
+    if (size > limit) { res.writeHead(413).end(); req.destroy(); return; }
     chunks.push(d);
   });
   req.on('end', () => {
-    try { cb(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
-    catch (e) { res.writeHead(400).end(); }
+    let o;
+    try { o = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (e) { return res.writeHead(400).end(); }
+    if (!o || typeof o !== 'object') return res.writeHead(400).end();
+    cb(o);
   });
 }
 
 const HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
+  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'"
 };
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8', 'no-cache'],
@@ -108,8 +262,7 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === 'GET' && url === '/healthz') return res.writeHead(200).end('ok');
 
-  // 같은 출처에서 온 요청만 허용
-  if (req.method === 'POST') {
+  if (req.method === 'POST') { // 같은 출처에서 온 요청만 허용
     const origin = req.headers.origin;
     if (origin) { try { if (new URL(origin).host !== req.headers.host) return res.writeHead(403).end(); } catch (e) { return res.writeHead(403).end(); } }
   }
@@ -122,7 +275,7 @@ const server = http.createServer((req, res) => {
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no'
     });
-    const c = { id: crypto.randomBytes(16).toString('hex'), res, state: 'idle', tags: [], nick: '', p: {}, since: 0, partner: null, times: [] };
+    const c = { id: crypto.randomBytes(16).toString('hex'), res, state: 'idle', mode: 2, tags: [], nick: '', p: {}, since: 0, room: null, k: 0, times: [], photoTimes: [], typeAt: 0 };
     clients.set(c.id, c);
     res.write('retry: 2000\n\n');
     send(c, 'hello', { id: c.id, online: clients.size });
@@ -130,17 +283,22 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === 'POST' && url.startsWith('/board/')) {
+    return readJSON(req, res, 4096, body => boardApi(url, body, req, res));
+  }
+
   if (req.method === 'POST' && url.startsWith('/api/')) {
-    return readJSON(req, res, body => {
-      const c = clients.get(clean(body && body.id, 64));
+    return readJSON(req, res, url === '/api/photo' ? 460000 : 4096, body => {
+      const c = clients.get(clean(body.id, 64));
       if (!c) return res.writeHead(410).end();
       const ok = () => res.writeHead(204).end();
 
       if (url === '/api/search') {
         if (c.state === 'chat') return res.writeHead(409).end();
         const tags = Array.isArray(body.tags) ? [...new Set(body.tags.filter(t => TAGS.includes(t)))] : [];
-        if (!tags.length) return res.writeHead(400).end();
+        if (!tags.some(t => G1.includes(t)) || !tags.some(t => G2.includes(t))) return res.writeHead(400).end();
         const p = body.p || {};
+        c.mode = body.mode === 4 ? 4 : 2;
         c.tags = tags;
         c.nick = clean(body.nick, 24) || '익명';
         c.p = { a: clean(p.a, 20), b: clean(p.b, 20), c: clean(p.c, 20), cp: '', mine: '' };
@@ -154,20 +312,41 @@ const server = http.createServer((req, res) => {
         if (c.state === 'wait') c.state = 'idle';
         return ok();
       }
+      if (url === '/api/end') {
+        if (c.state === 'chat') leaveRoom(c, 'bye');
+        else if (c.state === 'wait') c.state = 'idle';
+        return ok();
+      }
+      if (c.state !== 'chat' || !c.room) return res.writeHead(409).end();
+
       if (url === '/api/send') {
-        if (c.state !== 'chat' || !c.partner) return res.writeHead(409).end();
         const now = Date.now();
         c.times = c.times.filter(t => now - t < 10000);
         if (c.times.length >= 20) return res.writeHead(429).end();
         c.times.push(now);
         const t = clean(body.t, 500);
         if (!t) return res.writeHead(400).end();
-        send(c.partner, 'msg', { t });
+        for (const o of others(c)) send(o, 'msg', { k: c.k, t });
         return ok();
       }
-      if (url === '/api/end') {
-        if (c.state === 'chat') endChat(c, 'bye');
-        else if (c.state === 'wait') c.state = 'idle';
+      if (url === '/api/typing') {
+        const now = Date.now();
+        if (now - c.typeAt < 1000) return ok();
+        c.typeAt = now;
+        for (const o of others(c)) send(o, 'typing', { k: c.k });
+        return ok();
+      }
+      if (url === '/api/photo') {
+        const now = Date.now();
+        c.photoTimes = c.photoTimes.filter(t => now - t < 60000);
+        if (c.photoTimes.length >= 6) return res.writeHead(429).end();
+        const img = body.img;
+        const pre = 'data:image/jpeg;base64,';
+        if (typeof img !== 'string' || !img.startsWith(pre) || img.length > 350000) return res.writeHead(400).end();
+        const raw = Buffer.from(img.slice(pre.length), 'base64');
+        if (raw.length < 100 || raw.length > 262144 || raw[0] !== 0xff || raw[1] !== 0xd8 || raw[2] !== 0xff) return res.writeHead(400).end();
+        c.photoTimes.push(now);
+        for (const o of others(c)) send(o, 'photo', { k: c.k, img: pre + raw.toString('base64') });
         return ok();
       }
       res.writeHead(404).end();
