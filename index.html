@@ -6,6 +6,8 @@
 <title>시즈니 랜덤 채팅</title>
 <style>
 @font-face{font-family:"느좋체";src:url(/font.woff) format("woff");font-display:swap}
+@font-face{font-family:"신야르체";src:url(/notice.woff) format("woff");font-display:swap}
+.nf{font-family:"신야르체","느좋체",sans-serif}
 :root{--bg:#eef7ee;--card:#fff;--ink:#173a27;--muted:#5d7f6b;--line:#cfe5d4;--g1:#23834a;--g1i:#fff;--soft:#dff2e3;--warn:#a4452c;--warnbg:#fdeee9;--shadow:0 2px 10px rgba(31,111,69,.10)}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1c15;--card:#172a1f;--ink:#e3f4e8;--muted:#92b8a0;--line:#27402f;--g1:#3dbd72;--g1i:#08210f;--soft:#1d3727;--warn:#ffb4a0;--warnbg:#3a211b;--shadow:none}}
 *{box-sizing:border-box;margin:0;font-weight:normal;font-synthesis:none}
@@ -31,7 +33,12 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 <section id="s-home" class="screen">
 <style>
 #s-home{padding:10px 18px 0}
-.topbar{display:flex;justify-content:flex-end}
+.ncard{width:100%;text-align:left;border:1.5px solid var(--g1);background:var(--soft);border-radius:14px;padding:10px 14px;margin-bottom:6px;font-size:16px;line-height:1.5}
+.ncard b{display:block;font-size:17px}
+.ncard span{display:block;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.subrow{display:flex;justify-content:center;gap:14px;margin-bottom:8px}
+.topbar{display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
+.topbar .l{justify-self:start}.topbar .r{justify-self:end}
 .reqbar{width:100%;min-height:46px;border:1.5px solid var(--g1);background:var(--soft);border-radius:14px;margin:4px 0 8px;font-size:16px}
 .hero{text-align:center;padding:2px 0 16px}
 .hero svg{width:54px;height:54px;color:var(--g1)}
@@ -85,7 +92,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .foot{position:sticky;bottom:0;margin:auto -18px 0;padding:12px 18px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(to top,var(--bg) 70%,transparent)}
 .hint{text-align:center;font-size:14px;color:var(--muted);min-height:21px;margin-bottom:6px}
 </style>
-<div class="topbar"><button class="tiny" id="boardBtn" type="button">사찾</button></div>
+<div class="topbar"><button class="tiny l" id="groupBtn" type="button">단체방</button><button class="tiny" id="loginBtn" type="button">로그인</button><button class="tiny r" id="boardBtn" type="button">사찾</button></div>
 <button class="reqbar" id="reqBar" type="button" hidden></button>
 <header class="hero">
 <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
@@ -93,6 +100,8 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 <p>로그인 없이 익명으로, 같은 덕질 상대와 대화해요</p>
 </header>
 <div class="status" id="status" role="status">서버에 연결하는 중…</div>
+<button class="ncard nf" id="noticeCard" type="button" hidden></button>
+<div class="subrow"><button class="tiny" id="noticeBtn" type="button">공지</button><button class="tiny" id="inqBtn" type="button">개발자에게 문의</button></div>
 <div class="block"><h2>나이 <small>같은 쪽끼리만 연결돼요</small></h2><div class="chips" id="ag"></div></div>
 <div id="aw" hidden></div>
 <div class="block"><h2>몇 명이서 얘기할까요?</h2><div class="chips" id="gm"></div></div>
@@ -116,6 +125,119 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 <p class="note">비워도 괜찮아요. 매칭되면 상대에게 보여요. 실명·연락처는 적지 마세요.</p>
 </details>
 <div class="foot"><div class="hint" id="hint"></div><button class="big" id="startBtn" type="button" disabled>채팅 시작</button></div>
+</section>
+
+<section id="s-groups" class="screen">
+<style>
+#s-groups{padding:10px 18px 24px;gap:12px}
+.sbar{display:flex;align-items:center;gap:8px}
+.sbar h1{font-size:24px;flex:1}
+.glist{display:grid;gap:8px}
+.grow{display:flex;align-items:center;gap:10px;background:var(--card);border:1.5px solid var(--line);border-radius:16px;padding:10px 12px}
+.grow .gi{flex:1;min-width:0}
+.grow .gt{font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grow .gc{font-size:14px;color:var(--muted)}
+.grow button{height:42px;padding:0 16px;border-radius:12px;border:0;background:var(--g1);color:var(--g1i);font-size:16px}
+.grow button:disabled{opacity:.4}
+.gempty{text-align:center;color:var(--muted);padding:18px 0}
+.gerr{color:var(--warn);font-size:15px;min-height:20px}
+.form select{width:100%;height:46px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);padding:0 10px;font-size:17px}
+</style>
+<div class="sbar"><button class="tiny" id="gBack" type="button">← 처음으로</button><h1>단체방</h1><button class="tiny" id="gRefresh" type="button">새로고침</button></div>
+<div class="block"><h2>나이 <small>같은 쪽끼리만 만나요</small></h2><div class="chips" id="gAge"></div></div>
+<div class="glist" id="gList"></div>
+<div class="block form">
+<h2>방 만들기</h2>
+<label for="gTitle">방 제목</label><input id="gTitle" maxlength="24" autocomplete="off" placeholder="예) 127 수다방">
+<label for="gCap" style="margin-top:10px">인원 (2~10명)</label><select id="gCap"></select>
+<div class="gerr" id="gErr" role="alert"></div>
+<button class="big" id="gMake" type="button" style="margin-top:6px">방 만들고 들어가기</button>
+</div>
+</section>
+
+<section id="s-login" class="screen">
+<style>
+#s-login{padding:10px 18px 24px;gap:12px}
+.pbtn{width:100%;height:50px;border-radius:14px;border:1.5px solid var(--line);background:var(--card);font-size:17px}
+.pbtn:disabled{opacity:.45}
+.lerr{color:var(--warn);font-size:15px;min-height:20px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.nlist{display:grid;gap:6px;margin-top:6px}
+.nrow2{display:flex;justify-content:space-between;gap:8px;background:var(--soft);border-radius:12px;padding:8px 12px;font-size:16px}
+.nrow2 span:last-child{color:var(--muted);font-size:14px;flex:none}
+</style>
+<div class="sbar"><button class="tiny" id="lBack" type="button">← 처음으로</button><h1>로그인</h1></div>
+<div id="lOut">
+<div class="block form"><h2>이메일</h2>
+<label for="lEmail">이메일</label><input id="lEmail" type="email" maxlength="254" autocomplete="email">
+<label for="lPw" style="margin-top:10px">비밀번호 (8자 이상)</label><input id="lPw" type="password" maxlength="72" autocomplete="current-password">
+<div class="lerr" id="lErr" role="alert"></div>
+<div class="two"><button class="ghost" id="lLogin" type="button">로그인</button><button class="big" id="lSignup" type="button" style="height:50px;font-size:17px">회원가입</button></div>
+<p class="note">이메일 인증은 하지 않아요. 비밀번호를 잊으면 찾을 수 없으니 기억해 두세요.</p>
+<button class="tiny" id="toDev" type="button" style="margin-top:8px">개발자 로그인</button>
+</div>
+</div>
+<div id="lIn" hidden>
+<div class="block"><h2>내 계정</h2><div id="lLabel" style="font-size:19px"></div>
+<p class="note">로그인해도 랜덤 채팅에서는 익명 이름이 쓰여요.<br>이번에 쓸 익명 이름: <b id="lNow"></b></p></div>
+<div class="block"><h2>전에 쓰던 익명 닉네임</h2><div class="nlist" id="lNames"></div></div>
+<button class="ghost" id="lLogout" type="button" style="width:100%">로그아웃</button>
+</div>
+</section>
+
+<section id="s-notice" class="screen">
+<style>
+#s-notice{padding:10px 18px 24px;gap:12px}
+.nitem{background:var(--card);border:1.5px solid var(--line);border-radius:16px;padding:12px 14px}
+.nitem h3{font-size:19px;margin-bottom:4px}
+.nitem .nb{white-space:pre-wrap;word-break:break-word;font-size:17px;line-height:1.6}
+.nitem .nd{color:var(--muted);font-size:13px;margin-top:6px}
+</style>
+<div class="sbar"><button class="tiny" id="nBack" type="button">← 처음으로</button><h1>공지</h1></div>
+<div class="glist" id="nList"></div>
+</section>
+
+<section id="s-inq" class="screen">
+<style>
+#s-inq{padding:10px 18px 14px;gap:10px;height:100dvh;min-height:0}
+.iqbox{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px 0;min-height:0}
+.iq{max-width:82%;padding:9px 13px;border-radius:16px;font-size:17px;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+.iq.u{align-self:flex-end;background:var(--g1);color:var(--g1i)}
+.iq.d{align-self:flex-start;background:var(--card);border:1.5px solid var(--line)}
+.iq small{display:block;font-size:12px;opacity:.7;margin-top:2px}
+.iqform{display:flex;gap:8px}
+.iqform input{flex:1;min-width:0;height:48px;border-radius:24px;border:1.5px solid var(--line);background:var(--bg);padding:0 16px;font-size:17px}
+.iqform button{height:48px;padding:0 18px;border-radius:24px;border:0;background:var(--g1);color:var(--g1i);font-size:17px}
+</style>
+<div class="sbar"><button class="tiny" id="iBack" type="button">← 처음으로</button><h1>개발자에게 문의</h1></div>
+<div class="iqbox" id="iBox"></div>
+<div class="iqform"><input id="iIn" maxlength="500" autocomplete="off" placeholder="문의 내용을 적어 주세요"><button id="iSend" type="button">보내기</button></div>
+<div class="gerr" id="iErr" role="alert"></div>
+</section>
+
+<section id="s-dev" class="screen">
+<div class="sbar"><button class="tiny" id="dBack" type="button">← 처음으로</button><h1>개발자</h1><button class="tiny" id="dOut" type="button" hidden>로그아웃</button></div>
+<div id="dLogin" class="block form">
+<label for="dId">아이디</label><input id="dId" maxlength="64" autocomplete="username">
+<label for="dPw" style="margin-top:10px">비밀번호</label><input id="dPw" type="password" maxlength="128" autocomplete="current-password">
+<div class="lerr" id="dErr" role="alert"></div>
+<button class="big" id="dGo" type="button" style="margin-top:6px">로그인</button>
+</div>
+<div id="dPanel" hidden>
+<div class="block form"><h2>공지 올리기</h2>
+<label for="dnT">제목</label><input id="dnT" maxlength="40" autocomplete="off">
+<label for="dnB" style="margin-top:10px">내용</label><textarea id="dnB" rows="4" maxlength="1500" style="width:100%;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);padding:10px 12px;font-size:17px"></textarea>
+<div class="lerr" id="dnErr" role="alert"></div>
+<button class="big" id="dnGo" type="button" style="margin-top:6px">공지 올리기</button></div>
+<div class="block"><h2>올라간 공지</h2><div class="glist" id="dnList"></div></div>
+<div class="block"><h2>받은 문의 <button class="tiny" id="dtRef" type="button">새로고침</button></h2><div class="glist" id="dtList"></div></div>
+</div>
+</section>
+
+<section id="s-devt" class="screen">
+<div class="sbar"><button class="tiny" id="tBack" type="button">← 목록</button><h1 id="tTitle">문의</h1></div>
+<div class="iqbox" id="tBox"></div>
+<div class="iqform" style="padding:8px 18px 14px"><input id="tIn" maxlength="500" autocomplete="off" placeholder="답장 쓰기"><button id="tSend" type="button">답장</button></div>
 </section>
 
 <section id="s-wait" class="screen">
@@ -273,7 +395,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 
 <script>
 const $=id=>document.getElementById(id);
-const G1=['알페스','나페스'],G2=['127','DREAM','WayV','WISH'],ALL=[...G1,...G2];
+const NONE='선택안함',G1=['알페스','나페스',NONE],G2=['127','DREAM','WayV','WISH'],ALL=[...G1,...G2],ALLSEL=ALL.filter(t=>t!==NONE);
 const sel=new Set();
 const AGES=[['minor','미성년자'],['adult','성인'],['hidden','비공개']];
 const okWant=a=>[a];
@@ -290,7 +412,7 @@ function show(name){for(const s of document.querySelectorAll('.screen'))s.classL
 function clean(v,n){return typeof v==='string'?v.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁯﻿]/g,'').trim().slice(0,n):''}
 function setStatus(t,bad){const s=$('status');s.textContent=t;s.classList.toggle('bad',!!bad)}
 function api(path,body){
-  return fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:myId,...body})})
+  return fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:myId,s:sess||undefined,...body})})
     .then(r=>{if(!r.ok)throw new Error(r.status);return r});
 }
 function confirmBox(title,text,yes){
@@ -305,20 +427,21 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').hidden)
 
 /* ---------- 홈 ---------- */
 const chipEls={},modeEls={};
-function mkChips(box,list){for(const t of list){const b=h('button','chip',t);b.type='button';b.setAttribute('aria-pressed','false');b.onclick=()=>{sel.has(t)?sel.delete(t):sel.add(t);syncHome()};chipEls[t]=b;$(box).append(b)}}
+function mkChips(box,list){for(const t of list){const b=h('button','chip',t);b.type='button';b.setAttribute('aria-pressed','false');b.onclick=()=>{if(sel.has(t))sel.delete(t);else{if(t===NONE){sel.delete('알페스');sel.delete('나페스')}else if(G1.includes(t))sel.delete(NONE);sel.add(t)}syncHome()};chipEls[t]=b;$(box).append(b)}}
 mkChips('g1',G1);mkChips('g2',G2);
 const ageEls={},wantEls={};
+function setAge(v){age=v;want=new Set([...want].filter(w=>okWant(v).includes(w)));if(!want.size)want.add(v);saveAge();syncHome();if($('s-groups').classList.contains('on'))loadGroups()}
 function saveAge(){try{localStorage.setItem('szn-rc-age',age||'');localStorage.setItem('szn-rc-want',JSON.stringify([...want]))}catch(e){}}
 for(const [v,label] of AGES){
   const b=h('button','chip',label);b.type='button';
-  b.onclick=()=>{age=v;want=new Set([...want].filter(w=>okWant(v).includes(w)));if(!want.size)want.add(v);saveAge();syncHome()};
+  b.onclick=()=>setAge(v);
   ageEls[v]=b;$('ag').append(b);
   const w=h('button','chip',label);w.type='button';
   w.onclick=()=>{if(!age||!okWant(age).includes(v))return;if(want.has(v)){if(want.size>1)want.delete(v)}else want.add(v);saveAge();syncHome()};
   wantEls[v]=w;$('aw').append(w);
 }
 for(const [v,label] of [[2,'1:1'],[4,'4명']]){const b=h('button','chip',label);b.type='button';b.onclick=()=>{mode=v;syncHome()};modeEls[v]=b;$('gm').append(b)}
-$('allBtn').onclick=()=>{if(sel.size===ALL.length)sel.clear();else ALL.forEach(t=>sel.add(t));syncHome()};
+$('allBtn').onclick=()=>{if(ALLSEL.every(t=>sel.has(t)))sel.clear();else{sel.delete(NONE);ALLSEL.forEach(t=>sel.add(t))}syncHome()};
 const PF=['f1','f2','f3','f5'];
 const picked={cps:[],mines:[],cpsN:[],minesN:[]};
 function saveProfile(){try{const o={};PF.forEach(x=>o[x]=$(x).value);o.cps=picked.cps;o.mines=picked.mines;o.cpsN=picked.cpsN;o.minesN=picked.minesN;localStorage.setItem('szn-rc-profile',JSON.stringify(o))}catch(e){}}
@@ -479,9 +602,10 @@ function ready(){return !!age&&want.size>0&&G1.some(t=>sel.has(t))&&G2.some(t=>s
 function syncHome(){
   for(const t of ALL)chipEls[t].setAttribute('aria-pressed',sel.has(t));
   for(const v in ageEls)ageEls[v].setAttribute('aria-pressed',age===v);
+  for(const v in gAgeEls)gAgeEls[v].setAttribute('aria-pressed',age===v);
   for(const v in wantEls){const on=!!age&&okWant(age).includes(v);wantEls[v].disabled=!on;wantEls[v].setAttribute('aria-pressed',on&&want.has(v))}
   for(const v in modeEls)modeEls[v].setAttribute('aria-pressed',mode==v);
-  $('allBtn').textContent=sel.size===ALL.length?'전체 해제':'전체 선택';
+  $('allBtn').textContent=ALLSEL.every(t=>sel.has(t))?'전체 해제':'전체 선택';
   $('cpBox').hidden=!sel.has('알페스');
   const a=G1.some(t=>sel.has(t)),b=G2.some(t=>sel.has(t));
   $('hint').textContent=!age?'나이를 골라주세요':!a&&!b?'어느 쪽과 팀을 각각 하나 이상 골라주세요':!a?'알페스·나페스 중 하나 이상 골라주세요':!b?'팀을 하나 이상 골라주세요':'';
@@ -523,7 +647,8 @@ function connect(){
       members.set(o.k,{nick:clean(o.nick,28)||'익명',tags:Array.isArray(o.tags)?o.tags.filter(t=>ALL.includes(t)):[],
         p:{a:clean(p.a,20),b:clean(p.b,20),c:clean(p.c,20),cps:validCps(p.cps,6),mines:validCps(p.mines,6),mine:clean(p.mine,40)}});
     }
-    enterChat(members.size>=3?4:2);
+    inGroup=d.group&&typeof d.group==='object'?{title:clean(d.group.title,24),cap:Number(d.group.cap)||10}:null;
+    enterChat(inGroup||members.size>=3?4:2);
   });
   es.addEventListener('msg',e=>{
     if(state!=='chat')return;
@@ -539,6 +664,13 @@ function connect(){
     if(state!=='chat')return;
     const k=JSON.parse(e.data).k;if(!members.has(k))return;
     clearTimeout(typers.get(k));typers.set(k,setTimeout(()=>clearTyper(k),3500));showTyping();
+  });
+  es.addEventListener('inq',e=>{inqUnread=!!JSON.parse(e.data).unread;syncInqBtn();if($('s-inq').classList.contains('on'))loadInq()});
+  es.addEventListener('joined',e=>{
+    if(state!=='chat'||!inGroup)return;
+    const d=JSON.parse(e.data),nick=clean(d.nick,28)||'익명';
+    members.set(d.k,{nick,tags:[],p:{a:'',b:'',c:'',cps:[],mines:[],mine:''}});
+    headerGroup();addMsg('sys',nick+'님이 들어왔어요 ('+(members.size+1)+'/'+inGroup.cap+')');
   });
   es.addEventListener('left',e=>{
     if(state!=='chat')return;
@@ -609,8 +741,8 @@ function renderMembers(){
 }
 function headerGroup(){
   if(chatMode!==4)return;
-  $('pNick').textContent='4명 채팅';
-  $('pCommon').textContent='멤버: '+[...members.values()].map(m=>m.nick).join(', ');
+  $('pNick').textContent=inGroup?inGroup.title+' ('+(members.size+1)+'/'+inGroup.cap+')':'4명 채팅';
+  $('pCommon').textContent=(members.size?'멤버: '+[...members.values()].map(m=>m.nick).join(', '):'아직 나 혼자예요');
 }
 function enterChat(m){
   chatMode=m;state='chat';typers.forEach(t=>clearTimeout(t));typers.clear();
@@ -624,9 +756,9 @@ function enterChat(m){
     $('pCommon').textContent='공통: '+(common.join(' · ')||'-');
   }else headerGroup();
   renderMembers();
-  $('pCard').open=m===2;
+  $('pCard').open=m===2;$('pCard').hidden=!!inGroup;$('againBtn').hidden=!!inGroup;
   show('chat');
-  addMsg('sys',(m===4?'멤버가 모였어요! ':'상대와 연결됐어요! ')+'실명·연락처 같은 개인정보는 조심해서 나눠요.');
+  addMsg('sys',(inGroup?'단체방에 입장했어요! ':m===4?'멤버가 모였어요! ':'상대와 연결됐어요! ')+'실명·연락처 같은 개인정보는 조심해서 나눠요.');
   $('msgIn').focus();
 }
 function chatOver(text){
@@ -696,7 +828,7 @@ $('endBtn').onclick=async()=>{
 $('cancelBtn').onclick=()=>{if(state==='wait'){api('cancel',{}).catch(()=>{});state='home';show('home');syncHome()}};
 $('startBtn').onclick=startSearch;
 $('againBtn').onclick=()=>{$('msgs').replaceChildren();startSearch()};
-function goHome(){$('msgs').replaceChildren();state='home';show('home');syncHome();setStatus('지금 '+online+'명 접속 중')}
+function goHome(){inGroup=null;$('msgs').replaceChildren();state='home';show('home');syncHome();setStatus('지금 '+online+'명 접속 중')}
 $('homeBtn').onclick=goHome;
 
 /* ---------- 사찾 공간 ---------- */
@@ -843,6 +975,189 @@ $('ptRep').onclick=async()=>{
   if(!await confirmBox('글을 신고할까요?','서로 다른 3명이 신고하면 숨겨져요.','신고'))return;
   await bapi('report',{id:curPost}).catch(()=>{});show('board');loadList();
 };
+
+/* ---------- 로그인 ---------- */
+let sess='',acct=null;
+try{sess=localStorage.getItem('szn-rc-s')||''}catch(e){}
+function setSess(v){sess=v||'';try{v?localStorage.setItem('szn-rc-s',v):localStorage.removeItem('szn-rc-s')}catch(e){}}
+function acctApi(path,body){
+  return fetch('/acct/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(j.err||String(r.status));e.status=r.status;throw e}return j});
+}
+function syncLogin(){
+  $('loginBtn').textContent=acct?'내 계정':'로그인';
+  $('lOut').hidden=!!acct;$('lIn').hidden=!acct;
+  if(acct){
+    $('lLabel').textContent=({email:'이메일',google:'구글',twitter:'트위터(X)'}[acct.provider]||'')+' · '+acct.label;
+    $('lNow').textContent=myNick;
+    const box=$('lNames');box.replaceChildren();
+    const names=Array.isArray(acct.names)?acct.names:[];
+    if(!names.length)box.append(h('div','note','아직 없어요. 랜덤 채팅이나 단체방을 하면 여기에 남아요.'));
+    for(const x of names){
+      const d=new Date(Number(x.t)||0);
+      const r=h('div','nrow2');r.append(h('span',null,clean(x.n,40)),h('span',null,(d.getMonth()+1)+'/'+d.getDate()));
+      box.append(r);
+    }
+  }
+}
+function loadMe(){
+  if(!sess){acct=null;syncLogin();return Promise.resolve()}
+  return acctApi('me',{s:sess}).then(j=>{acct=j}).catch(e=>{if(e.status===401){setSess('');acct=null}}).then(syncLogin);
+}
+async function emailAuth(kind){
+  $('lErr').textContent='';
+  try{
+    const j=await acctApi(kind,{email:$('lEmail').value,pw:$('lPw').value});
+    setSess(j.s);acct={label:j.label,provider:j.provider,names:j.names};$('lPw').value='';syncLogin();
+  }catch(e){$('lErr').textContent=e.status?e.message:'연결에 실패했어요. 잠시 후 다시 시도해 주세요'}
+}
+$('lLogin').onclick=()=>emailAuth('login');
+$('lSignup').onclick=()=>emailAuth('signup');
+$('lLogout').onclick=async()=>{
+  if(!await confirmBox('로그아웃할까요?','','로그아웃'))return;
+  acctApi('logout',{s:sess}).catch(()=>{});setSess('');acct=null;syncLogin();
+};
+$('loginBtn').onclick=()=>{$('lErr').textContent='';syncLogin();show('login');if(acct)loadMe()};
+$('lBack').onclick=goHome;
+loadMe();
+
+/* ---------- 단체방 ---------- */
+let inGroup=null;
+const gAgeEls={};
+for(const [v,label] of AGES){const b=h('button','chip',label);b.type='button';b.onclick=()=>setAge(v);gAgeEls[v]=b;$('gAge').append(b)}
+for(let n=2;n<=10;n++){const o=h('option',null,n+'명');o.value=n;$('gCap').append(o)}
+$('gCap').value='5';
+function drawGroups(list){
+  const box=$('gList');box.replaceChildren();
+  if(!age){box.append(h('div','gempty','위에서 나이를 먼저 골라 주세요'));return}
+  if(!list.length){box.append(h('div','gempty','열려 있는 방이 없어요. 아래에서 만들어 보세요!'));return}
+  for(const g of list){
+    const r=h('div','grow'),i=h('div','gi');
+    i.append(h('div','gt',clean(g.title,24)),h('div','gc',g.n+'/'+g.cap+'명'));
+    const b=h('button',null,g.n>=g.cap?'가득 참':'입장');b.type='button';b.disabled=g.n>=g.cap;
+    b.onclick=()=>joinGroupRoom(g.id);
+    r.append(i,b);box.append(r);
+  }
+}
+function loadGroups(){
+  if(!age||!myId){drawGroups([]);return}
+  api('glist',{age}).then(r=>r.json()).then(j=>drawGroups(Array.isArray(j.list)?j.list:[])).catch(()=>{$('gList').replaceChildren(h('div','gempty','목록을 불러오지 못했어요'))});
+}
+function openGroups(){$('gErr').textContent='';syncHome();show('groups');loadGroups()}
+$('groupBtn').onclick=openGroups;
+$('gBack').onclick=goHome;
+$('gRefresh').onclick=loadGroups;
+function groupFail(e){
+  $('gErr').textContent=e.message==='409'?'방이 가득 찼거나 이미 대화 중이에요':e.message==='404'?'방이 사라졌어요':e.message==='429'?'잠시 후 다시 시도해 주세요':e.message==='403'?'나이가 맞지 않는 방이에요':'요청에 실패했어요';
+  loadGroups();
+}
+function joinGroupRoom(gid){
+  $('gErr').textContent='';
+  api('gjoin',{gid,age,nick:myNick}).catch(groupFail);
+}
+$('gMake').onclick=()=>{
+  $('gErr').textContent='';
+  const title=clean($('gTitle').value,24);
+  if(!age){$('gErr').textContent='나이를 먼저 골라 주세요';return}
+  if(!title){$('gErr').textContent='방 제목을 적어 주세요';return}
+  api('gcreate',{age,title,cap:Number($('gCap').value),nick:myNick}).catch(groupFail);
+};
+
+/* ---------- 공지 · 문의 · 개발자 ---------- */
+function sitePost(path,body){
+  return fetch('/site/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(async r=>{const j=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(j.err||String(r.status));e.status=r.status;throw e}return j});
+}
+const fmtT=at=>{const d=new Date(Number(at)||0),p=n=>String(n).padStart(2,'0');return (d.getMonth()+1)+'/'+d.getDate()+' '+p(d.getHours())+':'+p(d.getMinutes())};
+let notices=[];
+function drawNoticeCard(){
+  const c=$('noticeCard');
+  if(!notices.length){c.hidden=true;return}
+  const n=notices[0];c.replaceChildren(h('b',null,'📢 '+clean(n.title,40)),h('span',null,clean(n.body,200).replace(/\s+/g,' ')));c.hidden=false;
+}
+function loadNotices(){return fetch('/site/notices').then(r=>r.json()).then(j=>{notices=Array.isArray(j.list)?j.list:[];drawNoticeCard()}).catch(()=>{})}
+function drawNoticeList(box,withDel){
+  box.replaceChildren();
+  if(!notices.length){box.append(h('div','gempty','아직 공지가 없어요'));return}
+  for(const n of notices){
+    const d=h('div','nitem nf');d.append(h('h3',null,clean(n.title,40)),h('div','nb',cleanMultiC(n.body,1500)),h('div','nd',fmtT(n.at)));
+    if(withDel){const b=h('button','tiny','삭제');b.type='button';b.onclick=async()=>{if(!await confirmBox('공지를 삭제할까요?','','삭제'))return;await sitePost('dev/notice/delete',{d:devTok,id:n.id}).catch(()=>{});await loadNotices();drawNoticeList(box,true)};d.append(b)}
+    box.append(d);
+  }
+}
+const cleanMultiC=(v,n)=>typeof v==='string'?v.replace(/\r/g,'').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g,'').slice(0,n):'';
+$('noticeCard').onclick=$('noticeBtn').onclick=async()=>{await loadNotices();drawNoticeList($('nList'),false);show('notice')};
+$('nBack').onclick=goHome;
+loadNotices();
+
+// 문의 (사용자)
+let inqTimer=null,inqUnread=false;
+function syncInqBtn(){$('inqBtn').textContent=inqUnread?'개발자에게 문의 (새 답변)':'개발자에게 문의'}
+function drawThread(box,msgs,mine){
+  const near=box.scrollHeight-box.scrollTop-box.clientHeight<80;
+  box.replaceChildren();
+  if(!msgs.length)box.append(h('div','gempty',mine==='u'?'궁금한 점이나 불편한 점을 남겨 주세요. 답장은 이 화면에 와요.':'아직 메시지가 없어요'));
+  for(const m of msgs){const d=h('div','iq '+(m.f===mine?'u':'d'));d.append(document.createTextNode(cleanMultiC(m.t,500)),h('small',null,fmtT(m.at)));box.append(d)}
+  box.scrollTop=box.scrollHeight;
+}
+function loadInq(){
+  if(!uid)return;
+  sitePost('inq/get',{uid}).then(j=>{if($('s-inq').classList.contains('on'))drawThread($('iBox'),Array.isArray(j.msgs)?j.msgs:[],'u');inqUnread=false;syncInqBtn()}).catch(()=>{});
+}
+$('inqBtn').onclick=()=>{$('iErr').textContent='';show('inq');loadInq();clearInterval(inqTimer);inqTimer=setInterval(()=>{if(!$('s-inq').classList.contains('on')){clearInterval(inqTimer);return}loadInq()},6000)};
+$('iBack').onclick=()=>{clearInterval(inqTimer);goHome()};
+async function sendInq(){
+  const t=cleanMultiC($('iIn').value,500).trim();if(!t||!uid)return;
+  $('iErr').textContent='';
+  try{await sitePost('inq/send',{uid,t});$('iIn').value='';loadInq()}catch(e){$('iErr').textContent=e.status?e.message:'보내지 못했어요. 잠시 후 다시 시도해 주세요'}
+}
+$('iSend').onclick=sendInq;
+$('iIn').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();sendInq()}});
+
+// 개발자
+let devTok='';try{devTok=sessionStorage.getItem('szn-rc-dev')||''}catch(e){}
+function setDev(v){devTok=v||'';try{v?sessionStorage.setItem('szn-rc-dev',v):sessionStorage.removeItem('szn-rc-dev')}catch(e){}}
+function devExpired(e){if(e&&e.status===401){setDev('');syncDev();return true}return false}
+function syncDev(){$('dLogin').hidden=!!devTok;$('dPanel').hidden=!devTok;$('dOut').hidden=!devTok}
+async function loadDev(){
+  await loadNotices();drawNoticeList($('dnList'),true);
+  try{
+    const j=await sitePost('dev/threads',{d:devTok});const box=$('dtList');box.replaceChildren();
+    if(!j.list.length)box.append(h('div','gempty','받은 문의가 없어요'));
+    for(const t of j.list){
+      const r=h('button','grow');r.type='button';r.style.textAlign='left';
+      const i=h('div','gi');i.append(h('div','gt',(t.unread?'● ':'')+'문의 #'+t.tok.slice(0,4)),h('div','gc',fmtT(t.at)+' · '+clean(t.last,60)));
+      r.append(i);r.onclick=()=>openThread(t.tok);box.append(r);
+    }
+  }catch(e){devExpired(e)}
+}
+$('toDev').onclick=()=>{$('dErr').textContent='';syncDev();show('dev');if(devTok)loadDev()};
+$('dBack').onclick=goHome;
+$('dOut').onclick=()=>{setDev('');syncDev()};
+$('dGo').onclick=async()=>{
+  $('dErr').textContent='';
+  try{const j=await sitePost('dev/login',{id:$('dId').value,pw:$('dPw').value});setDev(j.d);$('dPw').value='';syncDev();loadDev()}
+  catch(e){$('dErr').textContent=e.status?e.message:'연결에 실패했어요'}
+};
+$('dnGo').onclick=async()=>{
+  $('dnErr').textContent='';
+  const title=clean($('dnT').value,40),body=cleanMultiC($('dnB').value,1500).trim();
+  if(!title||!body){$('dnErr').textContent='제목과 내용을 적어 주세요';return}
+  try{await sitePost('dev/notice',{d:devTok,title,body});$('dnT').value=$('dnB').value='';loadDev()}catch(e){if(!devExpired(e))$('dnErr').textContent='올리지 못했어요'}
+};
+$('dtRef').onclick=loadDev;
+let curThread='';
+async function openThread(tok){
+  curThread=tok;$('tTitle').textContent='문의 #'+tok.slice(0,4);show('devt');
+  try{const j=await sitePost('dev/thread',{d:devTok,tok});drawThread($('tBox'),j.msgs,'d')}catch(e){if(devExpired(e))show('dev')}
+}
+$('tBack').onclick=()=>{show('dev');loadDev()};
+async function sendReply(){
+  const t=cleanMultiC($('tIn').value,500).trim();if(!t||!curThread)return;
+  try{await sitePost('dev/reply',{d:devTok,tok:curThread,t});$('tIn').value='';openThread(curThread)}catch(e){devExpired(e)}
+}
+$('tSend').onclick=sendReply;
+$('tIn').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();sendReply()}});
 
 syncInbox();show('home');syncHome();
 </script>

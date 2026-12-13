@@ -6,7 +6,8 @@ const path = require('path');
 const crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
-const G1 = ['알페스', '나페스'];
+const NONE = '선택안함'; // 알페스/나페스 둘 다 고르고 싶지 않은 사람 → 누구와도 이 칸은 통과
+const G1 = ['알페스', '나페스', NONE];
 const G2 = ['127', 'DREAM', 'WayV', 'WISH'];
 const TAGS = [...G1, ...G2];
 const MAX_CLIENTS = 5000;
@@ -38,7 +39,7 @@ function ipOf(req) {
 // id -> { id, res, state, tags, nick, p, since, room, k, times, photoTimes, typeAt }
 const clients = new Map();
 
-function has(a, b, list) { return list.some(t => a.tags.includes(t) && b.tags.includes(t)); }
+function has(a, b, list) { if (list === G1 && (a.tags.includes(NONE) || b.tags.includes(NONE))) return true; return list.some(t => a.tags.includes(t) && b.tags.includes(t)); }
 // 알페스/나페스 중 겹치는 게 있고, 127/DREAM/WayV/WISH 중에서도 겹치는 게 있어야 매칭
 const AGES = ['minor', 'adult', 'hidden'];
 // 미성년자는 미성년자끼리, 성인은 성인끼리, 비공개는 비공개끼리만 연결
@@ -96,6 +97,7 @@ function createRoom(members) {
   });
   const room = { members: members.slice() };
   members.forEach(m => { m.room = room; });
+  for (const m of room.members) recordName(m);
   for (const m of room.members) {
     send(m, 'matched', {
       me: m.k,
@@ -137,6 +139,11 @@ function leaveRoom(c, reason) {
   c.room = null; c.state = 'idle';
   if (!room) return;
   room.members = room.members.filter(m => m !== c);
+  if (room.group) { // 단체방은 한 명이 남아도 유지, 모두 나가면 방이 사라져요
+    if (!room.members.length) groups.delete(room.id);
+    else for (const r of room.members) send(r, 'left', { k: c.k, nick: c.dn, remain: room.members.length });
+    return;
+  }
   if (room.members.length < 2) { // 한 명만 남으면 대화 종료
     for (const r of room.members) { r.room = null; r.state = 'idle'; send(r, 'ended', { reason }); }
     room.members = [];
@@ -333,6 +340,217 @@ function boardApi(url, body, req, res) {
   res.writeHead(404).end();
 }
 
+// ───────────── 계정 (이메일 / 구글 / 트위터) ─────────────
+const ACCT_FILE = path.join(__dirname, 'data', 'accounts.json');
+let accts = { users: {}, sessions: {} };
+try { const a = JSON.parse(fs.readFileSync(ACCT_FILE, 'utf8')); if (a && a.users && a.sessions) accts = a; } catch (e) { /* 처음이면 비어 있어요 */ }
+const keyIdx = new Map(Object.values(accts.users).map(u => [u.key, u.id]));
+let acctT = null;
+function saveAccts() {
+  if (acctT) return;
+  acctT = setTimeout(() => {
+    acctT = null;
+    try { fs.mkdirSync(path.dirname(ACCT_FILE), { recursive: true }); fs.writeFileSync(ACCT_FILE, JSON.stringify(accts)); } catch (e) { /* 저장 실패해도 계속 동작 */ }
+  }, 1000);
+}
+const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
+const SESSION_MS = 60 * 24 * 3600 * 1000;
+function newSession(uid) {
+  const sid = crypto.randomBytes(16).toString('hex');
+  const now = Date.now();
+  for (const h in accts.sessions) if (now - accts.sessions[h].t > SESSION_MS) delete accts.sessions[h];
+  accts.sessions[sha(sid)] = { uid, t: now };
+  saveAccts();
+  return sid;
+}
+function userOf(s) {
+  if (typeof s !== 'string' || !/^[a-f0-9]{32}$/.test(s)) return null;
+  const e = accts.sessions[sha(s)];
+  if (!e || Date.now() - e.t > SESSION_MS) return null;
+  return accts.users[e.uid] || null;
+}
+function recordName(c) { // 로그인한 사람이 랜덤 채팅에서 쓴 익명 이름을 계정에 남겨요
+  const u = c.user && accts.users[c.user];
+  if (!u || !c.dn) return;
+  u.names = (u.names || []).filter(x => x.n !== c.dn);
+  u.names.unshift({ n: c.dn, t: Date.now() });
+  u.names = u.names.slice(0, 30);
+  saveAccts();
+}
+const maskEmail = e => { const [a, d] = e.split('@'); return a.slice(0, 1) + '***@' + d; };
+function findOrCreate(key, provider, label, extra) {
+  let id = keyIdx.get(key);
+  if (!id) {
+    id = crypto.randomBytes(8).toString('hex');
+    accts.users[id] = Object.assign({ id, key, provider, label, names: [], created: Date.now() }, extra || {});
+    keyIdx.set(key, id);
+  } else if (label) accts.users[id].label = label;
+  saveAccts();
+  return accts.users[id];
+}
+const scrypt = (pw, salt) => new Promise((res, rej) => crypto.scrypt(pw, salt, 32, (e, k) => e ? rej(e) : res(k)));
+const hits = new Map(); // 'kind:ip' -> [times]
+function limited(kind, ip, max, ms) {
+  const k = kind + ':' + ip, now = Date.now();
+  const a = (hits.get(k) || []).filter(t => now - t < ms);
+  a.push(now); hits.set(k, a);
+  return a.length > max;
+}
+setInterval(() => { const now = Date.now(); for (const [k, a] of hits) if (!a.some(t => now - t < 3600000)) hits.delete(k); }, 600000);
+const sendJson = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+
+async function acctApi(url, body, req, res) {
+  const ip = ipOf(req);
+  const me = u => ({ label: u.label, provider: u.provider, names: u.names || [] });
+  if (url === '/acct/signup' || url === '/acct/login') {
+    if (limited('auth', ip, url === '/acct/signup' ? 8 : 15, 60000)) return sendJson(res, 429, { err: '잠시 후 다시 시도해 주세요' });
+    const email = clean(body.email, 254).toLowerCase();
+    const pw = typeof body.pw === 'string' ? body.pw : '';
+    if (!/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/.test(email)) return sendJson(res, 400, { err: '이메일 주소를 확인해 주세요' });
+    if (pw.length < 8 || pw.length > 72) return sendJson(res, 400, { err: '비밀번호는 8~72자로 적어 주세요' });
+    const key = 'email:' + email;
+    if (url === '/acct/signup') {
+      if (keyIdx.has(key)) return sendJson(res, 409, { err: '이미 가입된 이메일이에요' });
+      if (Object.keys(accts.users).length >= 50000) return sendJson(res, 503, { err: '지금은 가입할 수 없어요' });
+      const salt = crypto.randomBytes(16);
+      const hash = await scrypt(pw, salt);
+      const u = findOrCreate(key, 'email', maskEmail(email), { salt: salt.toString('hex'), hash: hash.toString('hex') });
+      return sendJson(res, 200, { s: newSession(u.id), ...me(u) });
+    }
+    const uid = keyIdx.get(key), u = uid && accts.users[uid];
+    const bad = () => sendJson(res, 401, { err: '이메일이나 비밀번호가 맞지 않아요' });
+    if (!u || !u.hash) { await scrypt(pw, Buffer.alloc(16)); return bad(); }
+    const hash = await scrypt(pw, Buffer.from(u.salt, 'hex'));
+    if (!crypto.timingSafeEqual(hash, Buffer.from(u.hash, 'hex'))) return bad();
+    return sendJson(res, 200, { s: newSession(u.id), ...me(u) });
+  }
+  if (url === '/acct/me') {
+    const u = userOf(body.s);
+    return u ? sendJson(res, 200, me(u)) : sendJson(res, 401, { err: 'expired' });
+  }
+  if (url === '/acct/logout') {
+    if (typeof body.s === 'string') { delete accts.sessions[sha(body.s)]; saveAccts(); }
+    return sendJson(res, 200, { ok: 1 });
+  }
+  res.writeHead(404).end();
+}
+
+// ───────────── 공지 · 문의 · 개발자 ─────────────
+// 개발자 아이디/비밀번호는 서버 환경변수(DEV_ID, DEV_PW)로만 정해요. 없으면 개발자 로그인은 꺼져 있어요.
+const DEV_ID = process.env.DEV_ID || '', DEV_PW = process.env.DEV_PW || '';
+const devOn = () => DEV_ID.length >= 3 && DEV_PW.length >= 8;
+const DEV_KEY = crypto.createHash('sha256').update('szn-dev|' + DEV_ID + '|' + DEV_PW).digest();
+const SITE_FILE = path.join(__dirname, 'data', 'site.json');
+let site = { notices: [], threads: {} };
+try { const s = JSON.parse(fs.readFileSync(SITE_FILE, 'utf8')); if (s && s.notices && s.threads) site = s; } catch (e) { /* 처음이면 비어 있어요 */ }
+let siteT = null;
+function saveSite() {
+  if (siteT) return;
+  siteT = setTimeout(() => {
+    siteT = null;
+    try { fs.mkdirSync(path.dirname(SITE_FILE), { recursive: true }); fs.writeFileSync(SITE_FILE, JSON.stringify(site)); } catch (e) { /* 저장 실패해도 계속 동작 */ }
+  }, 1000);
+}
+const safeEq = (a, b) => { const x = crypto.createHash('sha256').update(String(a)).digest(), y = crypto.createHash('sha256').update(String(b)).digest(); return crypto.timingSafeEqual(x, y); };
+function devToken() {
+  const exp = String(Date.now() + 12 * 3600 * 1000);
+  return exp + '.' + crypto.createHmac('sha256', DEV_KEY).update(exp).digest('hex');
+}
+function devOk(t) {
+  if (!devOn() || typeof t !== 'string') return false;
+  const [exp, mac] = t.split('.');
+  if (!/^\d+$/.test(exp || '') || Number(exp) < Date.now() || typeof mac !== 'string') return false;
+  const want = crypto.createHmac('sha256', DEV_KEY).update(exp).digest('hex');
+  return mac.length === want.length && crypto.timingSafeEqual(Buffer.from(mac), Buffer.from(want));
+}
+function pushInq(tok) {
+  const th = site.threads[tok];
+  for (const c of clients.values()) if (c.tok === tok) send(c, 'inq', { unread: !!(th && th.unreadUser) });
+}
+function siteApi(url, body, req, res) {
+  const ip = ipOf(req);
+  if (url === '/site/dev/login') {
+    if (!devOn()) return sendJson(res, 403, { err: '개발자 로그인이 꺼져 있어요' });
+    if (limited('dev', ip, 6, 60000)) return sendJson(res, 429, { err: '잠시 후 다시 시도해 주세요' });
+    if (!safeEq(clean(body.id, 64), DEV_ID) | !safeEq(typeof body.pw === 'string' ? body.pw.slice(0, 128) : '', DEV_PW)) return sendJson(res, 401, { err: '아이디나 비밀번호가 맞지 않아요' });
+    return sendJson(res, 200, { d: devToken() });
+  }
+  if (url === '/site/inq/send' || url === '/site/inq/get') {
+    const u = typeof body.uid === 'string' && /^[a-f0-9]{32}$/.test(body.uid) ? body.uid : null;
+    if (!u) return res.writeHead(400).end();
+    const tok = tokOf(u);
+    let th = site.threads[tok];
+    if (url === '/site/inq/get') {
+      if (th && th.unreadUser) { th.unreadUser = false; saveSite(); }
+      return sendJson(res, 200, { msgs: th ? th.msgs : [] });
+    }
+    const t = cleanMulti(body.t, 500);
+    if (!t) return res.writeHead(400).end();
+    if (limited('inq', ip, 8, 60000)) return sendJson(res, 429, { err: '잠시 후 다시 보내 주세요' });
+    if (!th) {
+      if (Object.keys(site.threads).length >= 5000) return sendJson(res, 503, { err: '지금은 문의를 받을 수 없어요' });
+      th = site.threads[tok] = { tok, msgs: [], lastAt: 0, unreadDev: false, unreadUser: false };
+    }
+    th.msgs.push({ f: 'u', t, at: Date.now() });
+    if (th.msgs.length > 200) th.msgs.splice(0, th.msgs.length - 200);
+    th.lastAt = Date.now(); th.unreadDev = true;
+    saveSite();
+    return sendJson(res, 200, { ok: 1 });
+  }
+  if (url.startsWith('/site/dev/')) {
+    if (!devOk(body.d)) return sendJson(res, 401, { err: 'expired' });
+    if (url === '/site/dev/threads') {
+      const list = Object.values(site.threads).sort((a, b) => b.lastAt - a.lastAt).slice(0, 200)
+        .map(x => ({ tok: x.tok, at: x.lastAt, unread: !!x.unreadDev, last: x.msgs.length ? x.msgs[x.msgs.length - 1].t.slice(0, 60) : '' }));
+      return sendJson(res, 200, { list });
+    }
+    const th = site.threads[clean(body.tok, 40)];
+    if (url === '/site/dev/thread') {
+      if (!th) return res.writeHead(404).end();
+      if (th.unreadDev) { th.unreadDev = false; saveSite(); }
+      return sendJson(res, 200, { msgs: th.msgs });
+    }
+    if (url === '/site/dev/reply') {
+      const t = cleanMulti(body.t, 500);
+      if (!th || !t) return res.writeHead(400).end();
+      th.msgs.push({ f: 'd', t, at: Date.now() });
+      if (th.msgs.length > 200) th.msgs.splice(0, th.msgs.length - 200);
+      th.lastAt = Date.now(); th.unreadUser = true;
+      saveSite(); pushInq(th.tok);
+      return sendJson(res, 200, { ok: 1 });
+    }
+    if (url === '/site/dev/notice') {
+      const title = clean(body.title, 40), text = cleanMulti(body.body, 1500);
+      if (!title || !text) return res.writeHead(400).end();
+      site.notices.unshift({ id: rid(), title, body: text, at: Date.now() });
+      site.notices = site.notices.slice(0, 50);
+      saveSite();
+      return sendJson(res, 200, { ok: 1 });
+    }
+    if (url === '/site/dev/notice/delete') {
+      site.notices = site.notices.filter(n => n.id !== clean(body.id, 20));
+      saveSite();
+      return sendJson(res, 200, { ok: 1 });
+    }
+  }
+  res.writeHead(404).end();
+}
+
+// ───────────── 단체방 (2~10명, 제목·인원 정하기) ─────────────
+const groups = new Map(); // id -> room { group:true, id, title, cap, age, members, nextK }
+const groupInfo = r => ({ id: r.id, title: r.title, cap: r.cap, n: r.members.length });
+function joinGroup(c, r) {
+  const k = r.nextK++;
+  c.k = k; c.state = 'chat'; c.room = r; c.tags = []; c.mode = 2;
+  const used = new Set(r.members.map(m => m.dn));
+  c.dn = used.has(c.nick) ? c.nick + '·' + (k + 1) : c.nick;
+  const before = r.members.slice();
+  r.members.push(c);
+  for (const o of before) send(o, 'joined', { k, nick: c.dn, remain: r.members.length });
+  send(c, 'matched', { me: k, group: groupInfo(r), others: before.map(o => ({ k: o.k, nick: o.dn, tags: [], p: o.p })) });
+  recordName(c);
+}
+
 // ───────────── HTTP ─────────────
 function readJSON(req, res, limit, cb) {
   let size = 0; const chunks = [];
@@ -352,12 +570,13 @@ function readJSON(req, res, limit, cb) {
 const HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'"
+  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'"
 };
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8', 'no-cache'],
   '/index.html': ['index.html', 'text/html; charset=utf-8', 'no-cache'],
-  '/font.woff': ['font.woff', 'font/woff', 'public, max-age=604800']
+  '/font.woff': ['font.woff', 'font/woff', 'public, max-age=604800'],
+  '/notice.woff': ['notice.woff', 'font/woff', 'public, max-age=604800']
 };
 
 const server = http.createServer((req, res) => {
@@ -387,12 +606,18 @@ const server = http.createServer((req, res) => {
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no'
     });
-    const c = { id: crypto.randomBytes(16).toString('hex'), res, state: 'idle', mode: 2, tok: null, identAt: 0, cps: [], mines: [], tags: [], nick: '', p: {}, since: 0, room: null, k: 0, times: [], photoTimes: [], typeAt: 0 };
+    const c = { id: crypto.randomBytes(16).toString('hex'), res, state: 'idle', mode: 2, tok: null, identAt: 0, cps: [], mines: [], tags: [], nick: '', p: {}, since: 0, room: null, k: 0, user: null, times: [], photoTimes: [], typeAt: 0 };
     clients.set(c.id, c);
     res.write('retry: 2000\n\n');
     send(c, 'hello', { id: c.id, online: clients.size });
     req.on('close', () => dropClient(c));
     return;
+  }
+
+  if (req.method === 'GET' && url === '/site/notices') return sendJson(res, 200, { list: site.notices.slice(0, 30), dev: devOn() });
+  if (req.method === 'POST' && url.startsWith('/site/')) return readJSON(req, res, 4096, body => siteApi(url, body, req, res));
+  if (req.method === 'POST' && url.startsWith('/acct/')) {
+    return readJSON(req, res, 2048, body => acctApi(url, body, req, res).catch(() => res.headersSent || res.writeHead(500).end()));
   }
 
   if (req.method === 'POST' && url.startsWith('/board/')) {
@@ -404,6 +629,40 @@ const server = http.createServer((req, res) => {
       const c = clients.get(clean(body.id, 64));
       if (!c) return res.writeHead(410).end();
       const ok = () => res.writeHead(204).end();
+      if (typeof body.s === 'string') { const u = userOf(body.s); c.user = u ? u.id : null; }
+
+      if (url === '/api/glist') {
+        if (!AGES.includes(body.age)) return res.writeHead(400).end();
+        const list = [...groups.values()].filter(r => r.age === body.age).sort((a, b) => b.id.localeCompare(a.id)).slice(0, 100).map(groupInfo);
+        return sendJson(res, 200, { list });
+      }
+      if (url === '/api/gcreate') {
+        if (c.state === 'chat') return res.writeHead(409).end();
+        if (!AGES.includes(body.age)) return res.writeHead(400).end();
+        const title = clean(body.title, 24), cap = Number(body.cap);
+        if (!title || !Number.isInteger(cap) || cap < 2 || cap > 10) return res.writeHead(400).end();
+        if (Date.now() - (c.gcAt || 0) < 5000 || groups.size >= 300) return res.writeHead(429).end();
+        c.gcAt = Date.now();
+        c.state = 'idle'; c.age = body.age;
+        c.nick = clean(body.nick, 24) || '익명';
+        c.p = { a: '', b: '', c: '', cps: [], mines: [], mine: '' };
+        const r = { group: true, id: Date.now().toString(36) + crypto.randomBytes(3).toString('hex'), title, cap, age: body.age, members: [], nextK: 0 };
+        groups.set(r.id, r);
+        joinGroup(c, r);
+        return ok();
+      }
+      if (url === '/api/gjoin') {
+        if (c.state === 'chat') return res.writeHead(409).end();
+        const r = groups.get(clean(body.gid, 40));
+        if (!r) return res.writeHead(404).end();
+        if (r.age !== body.age) return res.writeHead(403).end();
+        if (r.members.length >= r.cap) return res.writeHead(409).end();
+        c.age = body.age;
+        c.nick = clean(body.nick, 24) || '익명';
+        c.p = { a: '', b: '', c: '', cps: [], mines: [], mine: '' };
+        joinGroup(c, r);
+        return ok();
+      }
 
       if (url === '/api/search') {
         if (c.state === 'chat') return res.writeHead(409).end();
@@ -424,6 +683,7 @@ const server = http.createServer((req, res) => {
         const u = typeof body.uid === 'string' && /^[a-f0-9]{32}$/.test(body.uid) ? body.uid : null;
         if (!u) return res.writeHead(400).end();
         c.tok = tokOf(u); c.identAt = Date.now();
+        { const th = site.threads[c.tok]; if (th && th.unreadUser) send(c, 'inq', { unread: true }); }
         if (c.state !== 'chat') applyProfile(c, body, cleanTags(body.tags));
         send(c, 'inbox', { n: pendingFor(c.tok).length });
         return ok();
