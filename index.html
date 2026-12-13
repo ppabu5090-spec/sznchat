@@ -66,6 +66,10 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .pm{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 10px}
 .mc{border:1.5px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:6px 12px;font-size:15px;min-height:36px}
 .mc[aria-pressed=true]{background:var(--g1);color:var(--g1i);border-color:var(--g1)}
+.mbar{display:flex;gap:8px;padding:0 0 8px}
+.mall{border:1.5px solid var(--g1);background:var(--bg);color:var(--g1);border-radius:999px;padding:6px 14px;font-size:15px;min-height:36px}
+.nfind{width:100%;height:44px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);padding:0 12px;font-size:16px;color:var(--ink)}
+.npanel .pm{max-height:320px;overflow:auto}
 .mclr{border:0;background:none;color:var(--muted);font-size:15px;padding:4px 0 10px}
 .padd{height:46px;padding:0 14px;border-radius:12px;border:0;background:var(--g1);color:var(--g1i);font-size:16px}
 .padd:disabled{opacity:.4}
@@ -88,6 +92,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 <p>로그인 없이 익명으로, 같은 덕질 상대와 대화해요</p>
 </header>
 <div class="status" id="status" role="status">서버에 연결하는 중…</div>
+<div class="block"><h2>나이 <small>같은 쪽끼리만 연결돼요</small></h2><div class="chips" id="ag"></div></div>
 <div class="block"><h2>몇 명이서 얘기할까요?</h2><div class="chips" id="gm"></div></div>
 <div class="block"><h2>어느 쪽이에요? <small>(하나 이상)</small></h2><div class="chips" id="g1"></div></div>
 <div class="block"><h2>어떤 팀이에요? <small>(하나 이상)</small></h2><div class="chips" id="g2"></div></div>
@@ -268,6 +273,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 const $=id=>document.getElementById(id);
 const G1=['알페스','나페스'],G2=['127','DREAM','WayV','WISH'],ALL=[...G1,...G2];
 const sel=new Set();
+let age=null;try{const a=localStorage.getItem('szn-rc-age');if(a==='minor'||a==='adult')age=a}catch(e){}
 let myId=null,state='home',online=0,inboxN=0,mode=2,chatMode=2;
 let members=new Map(),me=0,typers=new Map(),lastTypeSent=0;
 const ADJ=['말랑한','반짝이는','상큼한','졸린','든든한','수줍은','느긋한','포근한'];
@@ -296,6 +302,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').hidden)
 const chipEls={},modeEls={};
 function mkChips(box,list){for(const t of list){const b=h('button','chip',t);b.type='button';b.setAttribute('aria-pressed','false');b.onclick=()=>{sel.has(t)?sel.delete(t):sel.add(t);syncHome()};chipEls[t]=b;$(box).append(b)}}
 mkChips('g1',G1);mkChips('g2',G2);
+const ageEls={};for(const [v,label] of [['minor','미성년자'],['adult','성인']]){const b=h('button','chip',label);b.type='button';b.onclick=()=>{age=v;try{localStorage.setItem('szn-rc-age',v)}catch(e){}syncHome()};ageEls[v]=b;$('ag').append(b)}
 for(const [v,label] of [[2,'1:1'],[4,'4명']]){const b=h('button','chip',label);b.type='button';b.onclick=()=>{mode=v;syncHome()};modeEls[v]=b;$('gm').append(b)}
 $('allBtn').onclick=()=>{if(sel.size===ALL.length)sel.clear();else ALL.forEach(t=>sel.add(t));syncHome()};
 const PF=['f1','f2','f3','f5'];
@@ -366,9 +373,9 @@ function mkNames(kind,box){
   open.type='button';open.setAttribute('aria-expanded','false');
   const chips=h('div','pchips'),panel=h('div','npanel');panel.hidden=true;
   const btnOf={};
+  const flat=h('div','pm');
+  const find=h('input','nfind');find.type='search';find.placeholder='씨피명 검색';find.setAttribute('aria-label','씨피명 검색');
   MEM.forEach((ln,i)=>{
-    const d=document.createElement('details');d.className='pg';d.append(h('summary',null,'왼 '+ln));
-    const body=h('div','pm');
     MEM.forEach((rn,j)=>{if(i===j)return;
       const id=i+'|'+j,b=h('button','mc',cpName(i,j));b.type='button';b.setAttribute('aria-pressed','false');b.title=ln+'→'+rn;
       b.onclick=()=>{
@@ -376,10 +383,11 @@ function mkNames(kind,box){
         if(k>=0)a.splice(k,1);else if(a.length<max)a.push(id);else return;
         saveProfile();draw();
       };
-      btnOf[id]=b;body.append(b);
+      btnOf[id]=b;flat.append(b);
     });
-    d.append(body);panel.append(d);
   });
+  find.oninput=()=>{const q=find.value.trim();for(const id in btnOf)btnOf[id].hidden=!!q&&!btnOf[id].textContent.includes(q)};
+  panel.append(find,flat);
   function draw(){
     const a=picked[key];
     cnt.textContent=a.length+'/'+max;
@@ -409,21 +417,25 @@ function mkPicker(kind,max){
     const sm=h('summary');const body=h('div','pm');
     const btns=MEM.map((n,i)=>{const b=h('button','mc',n);b.type='button';b.setAttribute('aria-pressed','false');
       b.onclick=()=>{sel2[k].has(i)?sel2[k].delete(i):sel2[k].add(i);refresh()};body.append(b);return b});
+    const bar=h('div','mbar');
+    const all=h('button','mall','전체 선택');all.type='button';
+    all.onclick=()=>{if(sel2[k].size===MEM.length)sel2[k].clear();else MEM.forEach((_,i)=>sel2[k].add(i));refresh()};
     const clr=h('button','mclr','비우기');clr.type='button';clr.onclick=()=>{sel2[k].clear();refresh()};
-    d.append(sm,body,clr);wrap.append(d);grp[k]={sm,btns,clr};
+    bar.append(all,clr);
+    d.append(sm,bar,body);wrap.append(d);grp[k]={sm,btns,clr,all};
   }
   const add=h('button','padd','추가');add.type='button';
   const prev=h('div','pprev'),chips=h('div','pchips'),row2=h('div','pick2');
-  const cur=()=>{const l=[...sel2.L].sort((x,y)=>x-y),r=[...sel2.R].sort((x,y)=>x-y);return mkId(l,r)};
+  const cur=()=>{const f=k=>sel2[k].size===MEM.length?[]:[...sel2[k]].sort((x,y)=>x-y);return (sel2.L.size&&sel2.R.size)?mkId(f('L'),f('R')):''};
   function refresh(){
     for(const k of ['L','R']){
       const g=grp[k],n=sel2[k].size,nm=k==='L'?'왼':'른';
       g.btns.forEach((b,i)=>b.setAttribute('aria-pressed',sel2[k].has(i)));
-      g.sm.textContent=n?nm+': '+sideTxt([...sel2[k]].sort((x,y)=>x-y)):nm+' (선택 · 안 고르면 전체)';
-      g.clr.hidden=!n;
+      g.sm.textContent=n===MEM.length?nm+': 전체':n?nm+': '+sideTxt([...sel2[k]].sort((x,y)=>x-y)):nm+' (멤버 선택)';
+      g.clr.hidden=!n;g.all.textContent=n===MEM.length?'전체 해제':'전체 선택';
     }
     const id=cur(),q=parseCpId(id);
-    if(!q)prev.textContent=sel2.L.size||sel2.R.size?'왼과 른이 같은 한 명이면 안 돼요':'왼·른 중 한쪽은 골라 주세요 (여러 명 가능)';
+    if(!q)prev.textContent=!sel2.L.size||!sel2.R.size?'왼과 른을 각각 하나 이상 골라 주세요':sel2.L.size===1&&sel2.R.size===1?'왼과 른이 같은 한 명이면 안 돼요':'왼·른 모두 전체는 고를 수 없어요';
     else prev.textContent=cpLabel(id);
     add.disabled=!q||picked[kind].length>=max||picked[kind].includes(id);
   }
@@ -437,7 +449,7 @@ function mkPicker(kind,max){
   }
   add.onclick=()=>{if(add.disabled)return;picked[kind].push(cur());saveProfile();draw();sel2.L.clear();sel2.R.clear();refresh()};
   row2.append(prev,add);
-  box.append(h('div','phint','왼·른 모두 여러 명 고를 수 있어요. 안 고른 쪽은 전체예요.'),wrap,row2,chips);
+  box.append(h('div','phint','왼·른을 각각 여러 명 고를 수 있어요. 전체 선택 버튼도 있어요.'),wrap,row2,chips);
   mkNames(kind,box);
   refresh();
   return draw;
@@ -449,14 +461,15 @@ try{
   picked.cps=validCps(p.cps,3);picked.mines=validCps(p.mines,3);picked.cpsN=validCps(p.cpsN,3);picked.minesN=validCps(p.minesN,3);
 }catch(e){}
 drawCps();drawMines();drawers.forEach(f=>f());
-function ready(){return G1.some(t=>sel.has(t))&&G2.some(t=>sel.has(t))}
+function ready(){return !!age&&G1.some(t=>sel.has(t))&&G2.some(t=>sel.has(t))}
 function syncHome(){
   for(const t of ALL)chipEls[t].setAttribute('aria-pressed',sel.has(t));
+  for(const v in ageEls)ageEls[v].setAttribute('aria-pressed',age===v);
   for(const v in modeEls)modeEls[v].setAttribute('aria-pressed',mode==v);
   $('allBtn').textContent=sel.size===ALL.length?'전체 해제':'전체 선택';
   $('cpBox').hidden=!sel.has('알페스');
   const a=G1.some(t=>sel.has(t)),b=G2.some(t=>sel.has(t));
-  $('hint').textContent=!a&&!b?'어느 쪽과 팀을 각각 하나 이상 골라주세요':!a?'알페스·나페스 중 하나 이상 골라주세요':!b?'팀을 하나 이상 골라주세요':'';
+  $('hint').textContent=!age?'미성년자·성인 중 하나를 골라주세요':!a&&!b?'어느 쪽과 팀을 각각 하나 이상 골라주세요':!a?'알페스·나페스 중 하나 이상 골라주세요':!b?'팀을 하나 이상 골라주세요':'';
   $('startBtn').disabled=!(ready()&&myId);
 }
 function myProfile(){
@@ -466,7 +479,7 @@ function myProfile(){
 }
 
 /* ---------- 서버 연결 (SSE) ---------- */
-function postSearch(){return api('search',{mode,tags:[...sel],nick:myNick,p:myProfile()})}
+function postSearch(){return api('search',{age,mode,tags:[...sel],nick:myNick,p:myProfile()})}
 function connect(){
   const es=new EventSource('/events');
   es.addEventListener('hello',e=>{
