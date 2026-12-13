@@ -40,12 +40,42 @@ const clients = new Map();
 
 function has(a, b, list) { return list.some(t => a.tags.includes(t) && b.tags.includes(t)); }
 // 알페스/나페스 중 겹치는 게 있고, 127/DREAM/WayV/WISH 중에서도 겹치는 게 있어야 매칭
-function compat(a, b) { return has(a, b, G1) && has(a, b, G2); }
+function compat(a, b) { return has(a, b, G1) && has(a, b, G2) && !clash(a, b); }
+// 한쪽의 최애 씨피가 상대의 지뢰와 같으면(왼·른 방향까지 같아야 함) 충돌
+function clash(a, b) {
+  return a.cps.some(x => b.mines.some(y => cpOverlap(x, y))) || b.cps.some(x => a.mines.some(y => cpOverlap(x, y)));
+}
+// 씨피 설정끼리 같은 씨피를 가리킬 수 있는지: 왼 집합과 른 집합이 각각 겹치고, 왼≠른인 짝이 있으면 겹침
+function cpOverlap(x, y) {
+  const A = parseSet(x), B = parseSet(y);
+  if (!A || !B) return false;
+  const meet = (p, q) => (p === null ? q : q === null ? p : p.filter(v => q.includes(v)));
+  const L = meet(A.L, B.L), R = meet(A.R, B.R);
+  if ((L && !L.length) || (R && !R.length)) return false;
+  return !(L && R && L.length === 1 && R.length === 1 && L[0] === R[0]);
+}
+// '0,3|*' (왼 목록|른 목록, '*'는 전체). 옛 형식 '0-3'도 받아요. 잘못되면 null
+function parseSet(x) {
+  if (typeof x !== 'string') return null;
+  let m = /^(\d+|\*)-(\d+|\*)$/.exec(x);
+  if (!m) m = /^([\d,]+|\*)\|([\d,]+|\*)$/.exec(x);
+  if (!m) return null;
+  const side = t => {
+    if (t === '*') return null;
+    const arr = [...new Set(t.split(',').filter(v => v !== '').map(Number))].sort((p, q) => p - q);
+    return arr.length && arr.every(n => Number.isInteger(n) && n >= 0 && n < MEMBERS) ? arr : undefined;
+  };
+  const L = side(m[1]), R = side(m[2]);
+  if (L === undefined || R === undefined || (L === null && R === null)) return null;
+  if (L && R && L.length === 1 && R.length === 1 && L[0] === R[0]) return null;
+  return { L, R };
+}
+const setId = o => (o.L ? o.L.join(',') : '*') + '|' + (o.R ? o.R.join(',') : '*');
 function overlap(a, b) { return a.tags.filter(t => b.tags.includes(t)).length; }
 
 function waitingCountFor(c) {
   let n = 0;
-  for (const o of clients.values()) if (o !== c && o.state === 'wait' && compat(c, o)) n++;
+  for (const o of clients.values()) if (o !== c && o.state === 'wait' && o.mode === c.mode && compat(c, o)) n++;
   return n;
 }
 
@@ -68,10 +98,30 @@ function createRoom(members) {
 }
 
 function tryMatch(c) {
-  const pool = [...clients.values()].filter(o => o !== c && o.state === 'wait' && compat(c, o));
+  const pool = [...clients.values()].filter(o => o !== c && o.state === 'wait' && o.mode === c.mode && compat(c, o));
   if (!pool.length) return false;
-  pool.sort((a, b) => overlap(c, b) - overlap(c, a) || a.since - b.since);
-  createRoom([pool[0], c]);
+  if (c.mode === 2) {
+    pool.sort((a, b) => overlap(c, b) - overlap(c, a) || a.since - b.since);
+    createRoom([pool[0], c]);
+    return true;
+  }
+  // 4명: 새로 온 사람과 모두 서로 매칭 가능한 3명을, 오래 기다린 순서로 찾아요
+  pool.sort((a, b) => a.since - b.since);
+  const cand = pool.slice(0, 40);
+  const pick = [];
+  const dfs = start => {
+    if (pick.length === 3) return true;
+    for (let i = start; i < cand.length; i++) {
+      if (pick.every(p => compat(p, cand[i]))) {
+        pick.push(cand[i]);
+        if (dfs(i + 1)) return true;
+        pick.pop();
+      }
+    }
+    return false;
+  };
+  if (!dfs(0)) return false;
+  createRoom([...pick, c]);
   return true;
 }
 
@@ -79,12 +129,13 @@ function leaveRoom(c, reason) {
   const room = c.room;
   c.room = null; c.state = 'idle';
   if (!room) return;
-  for (const r of room.members) {
-    if (r === c) continue;
-    r.room = null; r.state = 'idle';
-    send(r, 'ended', { reason });
+  room.members = room.members.filter(m => m !== c);
+  if (room.members.length < 2) { // 한 명만 남으면 대화 종료
+    for (const r of room.members) { r.room = null; r.state = 'idle'; send(r, 'ended', { reason }); }
+    room.members = [];
+  } else {
+    for (const r of room.members) send(r, 'left', { k: c.k, nick: c.dn, remain: room.members.length });
   }
-  room.members = [];
 }
 
 function dropClient(c) {
@@ -94,12 +145,32 @@ function dropClient(c) {
 }
 
 function cleanTags(v) { return Array.isArray(v) ? [...new Set(v.filter(t => TAGS.includes(t)))] : []; }
+const MEMBERS = 23;
+// 씨피 설정은 '왼 목록|른 목록'만 받아요. 번호는 멤버 순서이고, 비운 쪽은 '*'(전체)
+function cleanCps(v, max) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  for (const x of v) {
+    const o = parseSet(x);
+    if (!o) continue;
+    const id = setId(o);
+    if (out.includes(id)) continue;
+    out.push(id);
+    if (out.length >= max) break;
+  }
+  return out;
+}
 function applyProfile(c, body, tags) {
   const p = body.p && typeof body.p === 'object' ? body.p : {};
   c.tags = tags;
   c.nick = clean(body.nick, 24) || '익명';
-  c.p = { a: clean(p.a, 20), b: clean(p.b, 20), c: clean(p.c, 20), cp: '', mine: '' };
-  if (tags.includes('알페스')) { c.p.cp = clean(p.cp, 30); c.p.mine = clean(p.mine, 40); }
+  c.p = { a: clean(p.a, 20), b: clean(p.b, 20), c: clean(p.c, 20), cps: [], mines: [], mine: '' };
+  if (tags.includes('알페스')) { // 알페스를 고른 사람만 씨피·지뢰 정보를 가져요
+    c.p.cps = cleanCps(p.cps, 3);
+    c.p.mines = cleanCps(p.mines, 3);
+    c.p.mine = clean(p.mine, 40);
+  }
+  c.cps = c.p.cps; c.mines = c.p.mines;
 }
 
 function others(c) { return c.room ? c.room.members.filter(m => m !== c) : []; }
@@ -309,7 +380,7 @@ const server = http.createServer((req, res) => {
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no'
     });
-    const c = { id: crypto.randomBytes(16).toString('hex'), res, state: 'idle', tok: null, identAt: 0, tags: [], nick: '', p: {}, since: 0, room: null, k: 0, times: [], photoTimes: [], typeAt: 0 };
+    const c = { id: crypto.randomBytes(16).toString('hex'), res, state: 'idle', mode: 2, tok: null, identAt: 0, cps: [], mines: [], tags: [], nick: '', p: {}, since: 0, room: null, k: 0, times: [], photoTimes: [], typeAt: 0 };
     clients.set(c.id, c);
     res.write('retry: 2000\n\n');
     send(c, 'hello', { id: c.id, online: clients.size });
@@ -332,6 +403,7 @@ const server = http.createServer((req, res) => {
         const tags = Array.isArray(body.tags) ? [...new Set(body.tags.filter(t => TAGS.includes(t)))] : [];
         if (!tags.some(t => G1.includes(t)) || !tags.some(t => G2.includes(t))) return res.writeHead(400).end();
         applyProfile(c, body, tags);
+        c.mode = body.mode === 4 ? 4 : 2;
         if (c.state !== 'wait') c.since = Date.now();
         c.state = 'wait';
         if (!tryMatch(c)) send(c, 'stats', { online: clients.size, waiting: waitingCountFor(c) });

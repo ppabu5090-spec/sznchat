@@ -53,7 +53,25 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .fields input,.form input{height:46px}
 .form textarea{padding:10px 12px;min-height:130px;resize:vertical;line-height:1.5}
 .three{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.cp{border-top:1.5px dashed var(--line);padding-top:12px;display:grid;gap:10px}
+.cp{border-top:1.5px dashed var(--line);padding-top:12px;display:grid;gap:14px}
+.cp small{font-size:12px}
+.pick{display:grid;grid-template-columns:1fr;gap:8px}
+.phint{font-size:14px;color:var(--muted);margin-bottom:6px}
+.pg{border:1.5px solid var(--line);border-radius:12px;background:var(--bg);padding:0 12px}
+.pg summary{min-height:46px;display:flex;align-items:center;font-size:16px;color:var(--ink);cursor:pointer}
+.pm{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 10px}
+.mc{border:1.5px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:6px 12px;font-size:15px;min-height:36px}
+.mc[aria-pressed=true]{background:var(--g1);color:var(--g1i);border-color:var(--g1)}
+.mclr{border:0;background:none;color:var(--muted);font-size:15px;padding:4px 0 10px}
+.padd{height:46px;padding:0 14px;border-radius:12px;border:0;background:var(--g1);color:var(--g1i);font-size:16px}
+.padd:disabled{opacity:.4}
+.pick2{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;margin-top:8px}
+.pick2 .pprev{margin:0}
+.pprev{font-size:15px;color:var(--muted);min-height:22px;margin-top:4px}
+.pprev b{color:var(--g1)}
+.pchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.pchip{display:inline-flex;align-items:center;gap:4px;background:var(--soft);border-radius:999px;padding:2px 4px 2px 12px;font-size:15px}
+.pchip button{width:28px;height:28px;border:0;background:none;color:var(--muted);font-size:16px;border-radius:50%}
 .note{font-size:13px;color:var(--muted);margin-top:10px}
 .foot{position:sticky;bottom:0;margin:auto -18px 0;padding:12px 18px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(to top,var(--bg) 70%,transparent)}
 .hint{text-align:center;font-size:14px;color:var(--muted);min-height:21px;margin-bottom:6px}
@@ -66,6 +84,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 <p>로그인 없이 익명으로, 같은 덕질 상대와 대화해요</p>
 </header>
 <div class="status" id="status" role="status">서버에 연결하는 중…</div>
+<div class="block"><h2>몇 명이서 얘기할까요?</h2><div class="chips" id="gm"></div></div>
 <div class="block"><h2>어느 쪽이에요? <small>(하나 이상)</small></h2><div class="chips" id="g1"></div></div>
 <div class="block"><h2>어떤 팀이에요? <small>(하나 이상)</small></h2><div class="chips" id="g2"></div></div>
 <button class="linkbtn" id="allBtn" type="button">전체 선택</button>
@@ -78,8 +97,9 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 <div><label for="f3">삼애</label><input id="f3" maxlength="20" autocomplete="off"></div>
 </div>
 <div class="cp" id="cpBox" hidden>
-<div><label for="f4">최애 씨피</label><input id="f4" maxlength="30" autocomplete="off" placeholder="예) 해찬×재민"></div>
-<div><label for="f5">지뢰</label><input id="f5" maxlength="40" autocomplete="off" placeholder="피하고 싶은 씨피·설정"></div>
+<div class="cpsec" id="pk-cps"><label>최애 씨피 (설정) <small>3개까지</small></label></div>
+<div class="cpsec" id="pk-mines"><label>지뢰 씨피 (설정) <small>3개까지 · 이 씨피를 최애로 쓰는 사람과는 연결되지 않아요</small></label></div>
+<div><label for="f5">그 밖의 지뢰·설정 <small>(직접 쓰기, 상대에게만 보여요)</small></label><input id="f5" maxlength="40" autocomplete="off" placeholder="예) 리버스, 설정 지뢰"></div>
 </div>
 </div>
 <p class="note">비워도 괜찮아요. 매칭되면 상대에게 보여요. 실명·연락처는 적지 마세요.</p>
@@ -244,7 +264,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 const $=id=>document.getElementById(id);
 const G1=['알페스','나페스'],G2=['127','DREAM','WayV','WISH'],ALL=[...G1,...G2];
 const sel=new Set();
-let myId=null,state='home',online=0,inboxN=0;
+let myId=null,state='home',online=0,inboxN=0,mode=2,chatMode=2;
 let members=new Map(),me=0,typers=new Map(),lastTypeSent=0;
 const ADJ=['말랑한','반짝이는','상큼한','졸린','든든한','수줍은','느긋한','포근한'];
 const NOUN=['초록잎','새싹','민트','청포도','클로버','개굴이','오이','브로콜리'];
@@ -269,16 +289,125 @@ function confirmBox(title,text,yes){
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').hidden)$('dNo').click()});
 
 /* ---------- 홈 ---------- */
-const chipEls={};
+const chipEls={},modeEls={};
 function mkChips(box,list){for(const t of list){const b=h('button','chip',t);b.type='button';b.setAttribute('aria-pressed','false');b.onclick=()=>{sel.has(t)?sel.delete(t):sel.add(t);syncHome()};chipEls[t]=b;$(box).append(b)}}
 mkChips('g1',G1);mkChips('g2',G2);
+for(const [v,label] of [[2,'1:1'],[4,'4명']]){const b=h('button','chip',label);b.type='button';b.onclick=()=>{mode=v;syncHome()};modeEls[v]=b;$('gm').append(b)}
 $('allBtn').onclick=()=>{if(sel.size===ALL.length)sel.clear();else ALL.forEach(t=>sel.add(t));syncHome()};
-const PF=['f1','f2','f3','f4','f5'];
-try{const p=JSON.parse(localStorage.getItem('szn-rc-profile')||'{}');PF.forEach(k=>{if(typeof p[k]==='string')$(k).value=p[k].slice(0,40)})}catch(e){}
-PF.forEach(k=>$(k).addEventListener('input',()=>{try{const o={};PF.forEach(x=>o[x]=$(x).value);localStorage.setItem('szn-rc-profile',JSON.stringify(o))}catch(e){}}));
+const PF=['f1','f2','f3','f5'];
+const picked={cps:[],mines:[]};
+function saveProfile(){try{const o={};PF.forEach(x=>o[x]=$(x).value);o.cps=picked.cps;o.mines=picked.mines;localStorage.setItem('szn-rc-profile',JSON.stringify(o))}catch(e){}}
+PF.forEach(k=>$(k).addEventListener('input',saveProfile));
+
+/* ---------- 씨피: 왼 × 른 멤버를 골라 씨피명으로 ---------- */
+const MEM=['쟈니','태용','유타','쿤','도영','텐','재현','정우','샤오쥔','헨드리','런쥔','제노','해찬','재민','양양','천러','지성','시온','리쿠','유우시','재희','료','사쿠야'];
+const CP_ROWS=`
+쟌툥 쟌윹 쟌쿤 쟌도 쟌텐 쟌재 쟌젱 쟌샤 쟌헨 쟌런 쟌젠 쟌동 쟌잼 쟌양 쟌천 쟌성 쟌숀 쟌쿨 쟌윳 쟌댕 쟌료 쟌샄
+툥쟌 툥윹 툥쿤 용영 툥텐 툥재 툥젱 툥샤 툥헨 툥런 툥젠 툥동 툥잼 툥양 툥천 툥성 툥숀 툥쿨 툥윳 툥댕 툥료 툥샄
+윹쟌 윹툥 윹쿤 윹도 윹텐 윹재 윹젱 윹샤 윹헨 윹런 윹젠 윹동 윹잼 윹양 윹천 윹성 윹숀 윹쿨 윹윳 윹댕 윹료 윹샄
+쿤쟌 쿤툥 쿤윹 쿤도 쿤텐 쿤재 쿤젱 쿤샤 쿤헨 쿤런 쿤젠 쿤동 쿤잼 쿤양 쿤천 쿤성 쿤숀 쿤쿨 쿤윳 쿤댕 쿤료 쿤샄
+도쟌 도툥 도윹 도쿤 도텐 도재 도젱 도샤 도헨 도런 도젠 도동 도잼 도양 도천 도성 도숀 도쿨 도윳 도댕 도료 도샄
+텐쟌 텐툥 텐윹 텐쿤 텐도 텐재 텐젱 텐샤 텐헨 텐런 텐젠 텐동 텐잼 텐양 텐천 텐성 텐숀 텐쿨 텐윳 텐댕 텐료 텐샄
+재쟌 재툥 재윹 재쿤 재도 재텐 잰정 재샤 재헨 재런 재젠 재동 재잼 재양 재천 재성 재숀 재쿨 재윳 재댕 재료 재샄
+젱쟌 젱툥 젱윹 젱쿤 젱도 젱텐 정잰 젱샤 젱헨 젱런 젱젠 젱동 젱잼 젱양 젱천 젱성 젱숀 젱쿨 젱윳 젱댕 젱료 젱샄
+샤쟌 샤툥 샤윹 샤쿤 샤도 샤텐 샤재 샤젱 샤헨 샤런 샤젠 샤동 샤잼 샤양 샤천 샤성 샤숀 샤쿨 샤윳 샤댕 샤료 샤샄
+헨쟌 헨툥 헨윹 헨쿤 헨도 헨텐 헨재 헨젱 헨샤 헨런 헨젠 헨동 헨잼 헨양 헨천 헨성 헨숀 헨쿨 헨윳 헨댕 헨료 헨샄
+런쟌 런툥 런윹 런쿤 런도 런텐 런재 런젱 런샤 런헨 런젠 런동 런잼 런양 런천 런성 런숀 런쿨 런윳 런댕 런료 런샄
+젠쟌 젠툥 젠윹 젠쿤 젠도 젠텐 젠재 젠젱 젠샤 젠헨 젠런 젠동 젠잼 젠양 젠천 젠성 젠숀 젠쿨 젠윳 젠댕 젠료 젠샄
+동쟌 동툥 동윹 동쿤 썬끼 동텐 해재 동젱 동샤 동헨 동런 동젠 동잼 동양 동천 동지 동숀 동쿨 동윳 동댕 동료 동샄
+잼쟌 잼툥 잼윹 잼쿤 잼도 잼텐 잼재 잼젱 잼샤 잼헨 잼런 잼젠 잼동 잼양 잼천 잼성 잼숀 잼쿨 잼윳 잼댕 잼료 잼샄
+양쟌 양툥 양윹 양쿤 양도 양텐 양재 양젱 양샤 양헨 양런 양젠 양동 양잼 양천 양성 양숀 양쿨 양윳 양댕 양료 양샄
+천쟌 천툥 천윹 천쿤 천도 천텐 천재 천젱 천샤 천헨 천런 천젠 천썬 천잼 천양 천지 천숀 천쿨 천윳 천댕 천료 천샄
+성쟌 성툥 성윹 성쿤 성도 성텐 성재 성젱 성샤 성헨 성런 성젠 성썬 성잼 성양 지천 성숀 성쿨 성윳 성댕 성료 성샄
+숀쟌 숀툥 숀윹 숀쿤 숀도 숀텐 숀재 숀젱 숀샤 숀헨 숀런 숀젠 숀동 숀잼 숀양 숀천 숀성 숀쿨 숀윳 숀댕 숀료 숀샄
+쿨쟌 쿨툥 쿨윹 쿨쿤 쿨도 쿨텐 쿨재 쿨젱 쿨샤 쿨헨 쿨런 쿨젠 쿨동 쿨잼 쿨양 쿨천 쿨성 쿨숀 쿨융 쿨댕 쿨료 쿨샄
+윳쟌 윳툥 윳윹 윳쿤 윳도 윳텐 윳재 윳젱 윳샤 윳헨 윳런 윳젠 윳동 윳잼 윳양 윳천 윳성 윳숀 윳쿨 윳댕 윳료 윳샄
+댕쟌 댕툥 댕윹 댕쿤 댕도 댕텐 댕재 댕젱 댕샤 댕헨 댕런 댕젠 댕동 댕잼 댕양 댕천 댕성 댕숀 댕쿨 댕윳 댕료 댕샄
+료쟌 료툥 료윹 료쿤 료도 료텐 료재 료젱 료샤 료헨 료런 료젠 료동 료잼 료양 료천 료성 료숀 료쿨 료윳 료댕 료샄
+샄쟌 샄툥 샄윹 샄쿤 샄도 샄텐 샄재 샄젱 샄샤 샄헨 샄런 샄젠 샄동 샄잼 샄양 샄천 샄성 샄숀 샄쿨 샄윳 샄댕 샄료
+`.trim().split('\n').map(l=>l.trim().split(/\s+/));
+// CP_ROWS[왼][...] : 자기 자신을 뺀 22명(멤버 순서)의 씨피명
+function cpName(i,j){const r=CP_ROWS[i];return r&&i!==j?r[j<i?j:j-1]:null}
+// 설정 id = '왼 목록|른 목록' (멤버 번호, 쉼표로 구분, 비우면 '*' = 전체). 옛 'i-j' 형식도 읽어서 바꿔요
+function parseCpId(id){
+  if(typeof id!=='string')return null;
+  let m=/^(\d+|\*)-(\d+|\*)$/.exec(id)||/^([\d,]+|\*)\|([\d,]+|\*)$/.exec(id);
+  if(!m)return null;
+  const side=t=>{if(t==='*')return null;const a=[...new Set(t.split(',').filter(Boolean).map(Number))].sort((x,y)=>x-y);return a.length&&a.every(n=>n<MEM.length)?a:undefined};
+  const L=side(m[1]),R=side(m[2]);
+  if(L===undefined||R===undefined||(L===null&&R===null))return null;
+  if(L&&R&&L.length===1&&R.length===1&&L[0]===R[0])return null;
+  return {L,R};
+}
+const mkId=(L,R)=>(L&&L.length?L.join(','):'*')+'|'+(R&&R.length?R.join(','):'*');
+const sideTxt=a=>!a?'전체':a.length<=4?a.map(i=>MEM[i]).join('·'):a.slice(0,4).map(i=>MEM[i]).join('·')+' 외 '+(a.length-4)+'명';
+function cpLabel(id){
+  const q=parseCpId(id);if(!q)return null;
+  let t='왼 '+sideTxt(q.L)+' · 른 '+sideTxt(q.R);
+  if(q.L&&q.R&&q.L.length*q.R.length<=3){
+    const n=[];for(const i of q.L)for(const j of q.R)if(i!==j)n.push(cpName(i,j));
+    if(n.length)t+=' ('+n.join(', ')+')';
+  }
+  return t;
+}
+function validCps(a,max){
+  if(!Array.isArray(a))return[];const out=[];
+  for(const x of a){const q=parseCpId(x);if(!q)continue;const id=mkId(q.L,q.R);if(!out.includes(id))out.push(id);if(out.length>=max)break}
+  return out;
+}
+// 왼·른에 멤버를 여러 명 고르는 설정 칸 (안 고른 쪽은 전체)
+function mkPicker(kind,max){
+  const box=$('pk-'+kind);
+  const sel2={L:new Set(),R:new Set()};
+  const grp={};
+  const wrap=h('div','pick');
+  for(const k of ['L','R']){
+    const d=document.createElement('details');d.className='pg';
+    const sm=h('summary');const body=h('div','pm');
+    const btns=MEM.map((n,i)=>{const b=h('button','mc',n);b.type='button';b.setAttribute('aria-pressed','false');
+      b.onclick=()=>{sel2[k].has(i)?sel2[k].delete(i):sel2[k].add(i);refresh()};body.append(b);return b});
+    const clr=h('button','mclr','비우기');clr.type='button';clr.onclick=()=>{sel2[k].clear();refresh()};
+    d.append(sm,body,clr);wrap.append(d);grp[k]={sm,btns,clr};
+  }
+  const add=h('button','padd','추가');add.type='button';
+  const prev=h('div','pprev'),chips=h('div','pchips'),row2=h('div','pick2');
+  const cur=()=>{const l=[...sel2.L].sort((x,y)=>x-y),r=[...sel2.R].sort((x,y)=>x-y);return mkId(l,r)};
+  function refresh(){
+    for(const k of ['L','R']){
+      const g=grp[k],n=sel2[k].size,nm=k==='L'?'왼':'른';
+      g.btns.forEach((b,i)=>b.setAttribute('aria-pressed',sel2[k].has(i)));
+      g.sm.textContent=n?nm+': '+sideTxt([...sel2[k]].sort((x,y)=>x-y)):nm+' (선택 · 안 고르면 전체)';
+      g.clr.hidden=!n;
+    }
+    const id=cur(),q=parseCpId(id);
+    if(!q)prev.textContent=sel2.L.size||sel2.R.size?'왼과 른이 같은 한 명이면 안 돼요':'왼·른 중 한쪽은 골라 주세요 (여러 명 가능)';
+    else prev.textContent=cpLabel(id);
+    add.disabled=!q||picked[kind].length>=max||picked[kind].includes(id);
+  }
+  function draw(){
+    chips.replaceChildren();
+    for(const id of picked[kind]){
+      const c=h('span','pchip',cpLabel(id)||id),x=h('button',null,'✕');x.type='button';x.setAttribute('aria-label','삭제');
+      x.onclick=()=>{picked[kind]=picked[kind].filter(v=>v!==id);saveProfile();draw();refresh()};
+      c.append(x);chips.append(c);
+    }
+  }
+  add.onclick=()=>{if(add.disabled)return;picked[kind].push(cur());saveProfile();draw();sel2.L.clear();sel2.R.clear();refresh()};
+  row2.append(prev,add);box.append(h('div','phint','왼·른 모두 여러 명 고를 수 있어요. 안 고른 쪽은 전체예요.'),wrap,row2,chips);
+  refresh();
+  return draw;
+}
+const drawCps=mkPicker('cps',3),drawMines=mkPicker('mines',3);
+try{
+  const p=JSON.parse(localStorage.getItem('szn-rc-profile')||'{}');
+  PF.forEach(k=>{if(typeof p[k]==='string')$(k).value=p[k].slice(0,40)});
+  picked.cps=validCps(p.cps,3);picked.mines=validCps(p.mines,3);
+}catch(e){}
+drawCps();drawMines();
 function ready(){return G1.some(t=>sel.has(t))&&G2.some(t=>sel.has(t))}
 function syncHome(){
   for(const t of ALL)chipEls[t].setAttribute('aria-pressed',sel.has(t));
+  for(const v in modeEls)modeEls[v].setAttribute('aria-pressed',mode==v);
   $('allBtn').textContent=sel.size===ALL.length?'전체 해제':'전체 선택';
   $('cpBox').hidden=!sel.has('알페스');
   const a=G1.some(t=>sel.has(t)),b=G2.some(t=>sel.has(t));
@@ -287,12 +416,12 @@ function syncHome(){
 }
 function myProfile(){
   const p={a:clean($('f1').value,20),b:clean($('f2').value,20),c:clean($('f3').value,20)};
-  if(sel.has('알페스')){p.cp=clean($('f4').value,30);p.mine=clean($('f5').value,40)}
+  if(sel.has('알페스')){p.cps=picked.cps.slice();p.mines=picked.mines.slice();p.mine=clean($('f5').value,40)}
   return p;
 }
 
 /* ---------- 서버 연결 (SSE) ---------- */
-function postSearch(){return api('search',{tags:[...sel],nick:myNick,p:myProfile()})}
+function postSearch(){return api('search',{mode,tags:[...sel],nick:myNick,p:myProfile()})}
 function connect(){
   const es=new EventSource('/events');
   es.addEventListener('hello',e=>{
@@ -319,29 +448,35 @@ function connect(){
     for(const o of Array.isArray(d.others)?d.others:[]){
       const p=o.p||{};
       members.set(o.k,{nick:clean(o.nick,28)||'익명',tags:Array.isArray(o.tags)?o.tags.filter(t=>ALL.includes(t)):[],
-        p:{a:clean(p.a,20),b:clean(p.b,20),c:clean(p.c,20),cp:clean(p.cp,30),mine:clean(p.mine,40)}});
+        p:{a:clean(p.a,20),b:clean(p.b,20),c:clean(p.c,20),cps:validCps(p.cps,3),mines:validCps(p.mines,3),mine:clean(p.mine,40)}});
     }
-    enterChat();
+    enterChat(members.size>=3?4:2);
   });
   es.addEventListener('msg',e=>{
     if(state!=='chat')return;
     const d=JSON.parse(e.data),m=members.get(d.k),t=clean(d.t,500);
-    if(m&&t){clearTyper(d.k);addMsg('them',t)}
+    if(m&&t){clearTyper(d.k);addMsg('them',t,m.nick)}
   });
   es.addEventListener('photo',e=>{
     if(state!=='chat')return;
     const d=JSON.parse(e.data),m=members.get(d.k);
-    if(m&&typeof d.img==='string'&&d.img.startsWith('data:image/jpeg;base64,')&&d.img.length<400000){clearTyper(d.k);addPhoto('them',d.img)}
+    if(m&&typeof d.img==='string'&&d.img.startsWith('data:image/jpeg;base64,')&&d.img.length<400000){clearTyper(d.k);addPhoto('them',d.img,m.nick)}
   });
   es.addEventListener('typing',e=>{
     if(state!=='chat')return;
     const k=JSON.parse(e.data).k;if(!members.has(k))return;
     clearTimeout(typers.get(k));typers.set(k,setTimeout(()=>clearTyper(k),3500));showTyping();
   });
+  es.addEventListener('left',e=>{
+    if(state!=='chat')return;
+    const d=JSON.parse(e.data),m=members.get(d.k);
+    clearTyper(d.k);members.delete(d.k);renderMembers();headerGroup();
+    addMsg('sys',(m?m.nick:'누군가')+'님이 나갔어요 (남은 사람 '+d.remain+'명)');
+  });
   es.addEventListener('ended',e=>{
     if(state!=='chat')return;
     const r=JSON.parse(e.data).reason;
-    chatOver(r==='left'?'상대방의 연결이 끊겼어요':'상대방이 대화를 종료했어요');
+    chatOver(chatMode===4?'다른 사람들이 모두 나가서 대화가 끝났어요':r==='left'?'상대방의 연결이 끊겼어요':'상대방이 대화를 종료했어요');
   });
   es.onerror=()=>{
     if(es.readyState===EventSource.CLOSED){setStatus('서버에 연결할 수 없어요. 새로고침해 주세요.',true);myId=null;syncHome()}
@@ -355,22 +490,25 @@ function startSearch(){
   if(!myId||!ready())return;
   state='wait';
   $('waitCount').textContent='';
-    const w=$('waitTags');w.replaceChildren();[...sel].forEach(t=>w.append(h('span','tag',t)));
+  $('waitTitle').textContent=mode===4?'함께할 3명을 찾는 중…':'상대를 찾는 중…';
+  const w=$('waitTags');w.replaceChildren();w.append(h('span','tag',mode===4?'4명':'1:1'));[...sel].forEach(t=>w.append(h('span','tag',t)));
   show('wait');
   postSearch().catch(()=>{state='home';show('home');setStatus('요청에 실패했어요. 잠시 후 다시 시도해 주세요.',true)});
 }
 
 /* ---------- 채팅 ---------- */
-function addMsg(kind,text){
+function addMsg(kind,text,from){
   const box=$('msgs'),near=box.scrollHeight-box.scrollTop-box.clientHeight<80;
   const d=h('div','m '+kind);
+  if(kind==='them'&&chatMode===4&&from)d.append(h('span','nm',from));
   d.append(document.createTextNode(text));
   box.append(d);
   if(near||kind==='me')box.scrollTop=box.scrollHeight;
 }
-function addPhoto(kind,src){
+function addPhoto(kind,src,from){
   const box=$('msgs'),near=box.scrollHeight-box.scrollTop-box.clientHeight<80;
   const d=h('div','m pic '+kind);
+  if(kind==='them'&&chatMode===4&&from)d.append(h('span','nm',from));
   const w=h('span','pw'+(kind==='them'?' hide':''));
   const img=new Image();img.alt='받은 사진';img.src=src;w.append(img);
   if(kind==='them')w.onclick=()=>w.classList.remove('hide');
@@ -382,27 +520,40 @@ function renderMembers(){
   const body=$('pBody');body.replaceChildren();
   for(const m of members.values()){
     const box=h('div','pm');
+    if(chatMode===4)box.append(h('div','pn',m.nick));
     const dl=h('dl');
     const rows=[['최애',m.p.a],['차애',m.p.b],['삼애',m.p.c]];
-    if(m.tags.includes('알페스')){rows.push(['최애 씨피',m.p.cp]);rows.push(['지뢰',m.p.mine,true])}
+    if(m.tags.includes('알페스')){
+      rows.push(['최애 씨피',m.p.cps.map(cpLabel).join(', ')]);
+      rows.push(['지뢰 씨피',m.p.mines.map(cpLabel).join(', '),true]);
+      rows.push(['그 밖의 지뢰',m.p.mine,true]);
+    }
     let any=false;
     for(const [k,v,warn] of rows){if(!v)continue;any=true;dl.append(h('dt',null,k),h('dd',warn?'mine':null,v))}
     if(!any)dl.append(h('dt',null,'프로필'),h('dd',null,'작성하지 않았어요'));
     box.append(dl);body.append(box);
   }
 }
-function enterChat(){
-  state='chat';typers.forEach(t=>clearTimeout(t));typers.clear();
+function headerGroup(){
+  if(chatMode!==4)return;
+  $('pNick').textContent='4명 채팅';
+  $('pCommon').textContent='멤버: '+[...members.values()].map(m=>m.nick).join(', ');
+}
+function enterChat(m){
+  chatMode=m;state='chat';typers.forEach(t=>clearTimeout(t));typers.clear();
   $('msgs').replaceChildren();$('msgIn').value='';$('typing').textContent='';
   $('comp').hidden=false;$('after').hidden=true;$('endBtn').hidden=false;
-  const p=[...members.values()][0];
-  $('pNick').textContent=p.nick;
-  const common=p.tags.filter(t=>sel.has(t));
-  $('pCommon').textContent='공통: '+(common.join(' · ')||'-');
+  $('pSum').textContent=m===4?'멤버 프로필':'상대 프로필';
+  if(m===2){
+    const p=[...members.values()][0];
+    $('pNick').textContent=p.nick;
+    const common=p.tags.filter(t=>sel.has(t));
+    $('pCommon').textContent='공통: '+(common.join(' · ')||'-');
+  }else headerGroup();
   renderMembers();
-  $('pCard').open=true;
+  $('pCard').open=m===2;
   show('chat');
-  addMsg('sys','상대와 연결됐어요! 실명·연락처 같은 개인정보는 조심해서 나눠요.');
+  addMsg('sys',(m===4?'멤버가 모였어요! ':'상대와 연결됐어요! ')+'실명·연락처 같은 개인정보는 조심해서 나눠요.');
   $('msgIn').focus();
 }
 function chatOver(text){
@@ -413,7 +564,7 @@ function chatOver(text){
 function clearTyper(k){clearTimeout(typers.get(k));typers.delete(k);showTyping()}
 function showTyping(){
   const names=[...typers.keys()].map(k=>members.get(k)).filter(Boolean).map(m=>m.nick);
-  $('typing').textContent=names.length?'상대방이 입력 중…':'';
+  $('typing').textContent=!names.length?'':chatMode===4?names.join(', ')+'님이 입력 중…':'상대방이 입력 중…';
 }
 $('comp').addEventListener('submit',e=>{
   e.preventDefault();
@@ -461,12 +612,12 @@ function shrink(file){
 
 /* ---------- 종료 / 이동 ---------- */
 $('endBtn').onclick=async()=>{
-  const ok=await confirmBox('대화를 종료할까요?','대화 내용은 저장되지 않고 사라져요.','종료');
+  const ok=await confirmBox(chatMode===4?'채팅방에서 나갈까요?':'대화를 종료할까요?','대화 내용은 저장되지 않고 사라져요.',chatMode===4?'나가기':'종료');
   if(!ok||state!=='chat')return;
   api('end',{}).catch(()=>{});
   state='ended';members=new Map();$('msgs').replaceChildren();$('typing').textContent='';
   $('comp').hidden=true;$('endBtn').hidden=true;
-  addMsg('sys','대화를 종료했어요. 대화 내용은 사라졌어요.');
+  addMsg('sys',chatMode===4?'채팅방에서 나왔어요. 대화 내용은 사라졌어요.':'대화를 종료했어요. 대화 내용은 사라졌어요.');
   $('after').hidden=false;
 };
 $('cancelBtn').onclick=()=>{if(state==='wait'){api('cancel',{}).catch(()=>{});state='home';show('home');syncHome()}};
