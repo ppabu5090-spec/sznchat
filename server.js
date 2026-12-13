@@ -166,8 +166,8 @@ function applyProfile(c, body, tags) {
   c.nick = clean(body.nick, 24) || '익명';
   c.p = { a: clean(p.a, 20), b: clean(p.b, 20), c: clean(p.c, 20), cps: [], mines: [], mine: '' };
   if (tags.includes('알페스')) { // 알페스를 고른 사람만 씨피·지뢰 정보를 가져요
-    c.p.cps = cleanCps(p.cps, 3);
-    c.p.mines = cleanCps(p.mines, 3);
+    c.p.cps = cleanCps(p.cps, 6);
+    c.p.mines = cleanCps(p.mines, 6);
     c.p.mine = clean(p.mine, 40);
   }
   c.cps = c.p.cps; c.mines = c.p.mines;

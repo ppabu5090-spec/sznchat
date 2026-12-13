@@ -56,6 +56,10 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .cp{border-top:1.5px dashed var(--line);padding-top:12px;display:grid;gap:14px}
 .cp small{font-size:12px}
 .pick{display:grid;grid-template-columns:1fr;gap:8px}
+.pset{align-self:start;height:40px;padding:0 18px;border-radius:12px;border:1.5px solid var(--g1);background:var(--bg);color:var(--g1);font-size:16px}
+.nrow{display:flex;align-items:center;gap:10px;margin-top:10px}
+.ncnt{font-size:15px;color:var(--muted)}
+.npanel{display:grid;gap:8px;margin-top:6px}
 .phint{font-size:14px;color:var(--muted);margin-bottom:6px}
 .pg{border:1.5px solid var(--line);border-radius:12px;background:var(--bg);padding:0 12px}
 .pg summary{min-height:46px;display:flex;align-items:center;font-size:16px;color:var(--ink);cursor:pointer}
@@ -97,8 +101,8 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 <div><label for="f3">삼애</label><input id="f3" maxlength="20" autocomplete="off"></div>
 </div>
 <div class="cp" id="cpBox" hidden>
-<div class="cpsec" id="pk-cps"><label>최애 씨피 (설정) <small>3개까지</small></label></div>
-<div class="cpsec" id="pk-mines"><label>지뢰 씨피 (설정) <small>3개까지 · 이 씨피를 최애로 쓰는 사람과는 연결되지 않아요</small></label></div>
+<div class="cpsec" id="pk-cps"><label>최애 씨피 <small>3개까지</small></label></div>
+<div class="cpsec" id="pk-mines"><label>지뢰 씨피 <small>3개까지 · 이 씨피를 최애로 쓰는 사람과는 연결되지 않아요</small></label></div>
 <div><label for="f5">그 밖의 지뢰·설정 <small>(직접 쓰기, 상대에게만 보여요)</small></label><input id="f5" maxlength="40" autocomplete="off" placeholder="예) 리버스, 설정 지뢰"></div>
 </div>
 </div>
@@ -295,8 +299,8 @@ mkChips('g1',G1);mkChips('g2',G2);
 for(const [v,label] of [[2,'1:1'],[4,'4명']]){const b=h('button','chip',label);b.type='button';b.onclick=()=>{mode=v;syncHome()};modeEls[v]=b;$('gm').append(b)}
 $('allBtn').onclick=()=>{if(sel.size===ALL.length)sel.clear();else ALL.forEach(t=>sel.add(t));syncHome()};
 const PF=['f1','f2','f3','f5'];
-const picked={cps:[],mines:[]};
-function saveProfile(){try{const o={};PF.forEach(x=>o[x]=$(x).value);o.cps=picked.cps;o.mines=picked.mines;localStorage.setItem('szn-rc-profile',JSON.stringify(o))}catch(e){}}
+const picked={cps:[],mines:[],cpsN:[],minesN:[]};
+function saveProfile(){try{const o={};PF.forEach(x=>o[x]=$(x).value);o.cps=picked.cps;o.mines=picked.mines;o.cpsN=picked.cpsN;o.minesN=picked.minesN;localStorage.setItem('szn-rc-profile',JSON.stringify(o))}catch(e){}}
 PF.forEach(k=>$(k).addEventListener('input',saveProfile));
 
 /* ---------- 씨피: 왼 × 른 멤버를 골라 씨피명으로 ---------- */
@@ -355,6 +359,45 @@ function validCps(a,max){
   for(const x of a){const q=parseCpId(x);if(!q)continue;const id=mkId(q.L,q.R);if(!out.includes(id))out.push(id);if(out.length>=max)break}
   return out;
 }
+// (설정) 버튼: 알려준 씨피명 목록에서 최대 3개 고르기
+function mkNames(kind,box){
+  const key=kind+'N',max=3;
+  const top=h('div','nrow'),open=h('button','pset','설정'),cnt=h('span','ncnt');
+  open.type='button';open.setAttribute('aria-expanded','false');
+  const chips=h('div','pchips'),panel=h('div','npanel');panel.hidden=true;
+  const btnOf={};
+  MEM.forEach((ln,i)=>{
+    const d=document.createElement('details');d.className='pg';d.append(h('summary',null,'왼 '+ln));
+    const body=h('div','pm');
+    MEM.forEach((rn,j)=>{if(i===j)return;
+      const id=i+'|'+j,b=h('button','mc',cpName(i,j));b.type='button';b.setAttribute('aria-pressed','false');b.title=ln+'→'+rn;
+      b.onclick=()=>{
+        const a=picked[key],k=a.indexOf(id);
+        if(k>=0)a.splice(k,1);else if(a.length<max)a.push(id);else return;
+        saveProfile();draw();
+      };
+      btnOf[id]=b;body.append(b);
+    });
+    d.append(body);panel.append(d);
+  });
+  function draw(){
+    const a=picked[key];
+    cnt.textContent=a.length+'/'+max;
+    for(const id in btnOf)btnOf[id].setAttribute('aria-pressed',a.includes(id));
+    chips.replaceChildren();
+    for(const id of a){
+      const q=parseCpId(id);if(!q)continue;
+      const c=h('span','pchip',cpName(q.L[0],q.R[0])+' ('+MEM[q.L[0]]+'→'+MEM[q.R[0]]+')'),x=h('button',null,'✕');
+      x.type='button';x.setAttribute('aria-label','삭제');
+      x.onclick=()=>{picked[key]=picked[key].filter(v=>v!==id);saveProfile();draw()};
+      c.append(x);chips.append(c);
+    }
+  }
+  open.onclick=()=>{panel.hidden=!panel.hidden;open.setAttribute('aria-expanded',String(!panel.hidden));open.textContent=panel.hidden?'설정':'닫기'};
+  top.append(open,cnt);box.append(h('div','phint','씨피명으로 직접 고르기 (3개까지)'),top,chips,panel);
+  drawers.push(draw);draw();
+}
+const drawers=[];
 // 왼·른에 멤버를 여러 명 고르는 설정 칸 (안 고른 쪽은 전체)
 function mkPicker(kind,max){
   const box=$('pk-'+kind);
@@ -393,7 +436,9 @@ function mkPicker(kind,max){
     }
   }
   add.onclick=()=>{if(add.disabled)return;picked[kind].push(cur());saveProfile();draw();sel2.L.clear();sel2.R.clear();refresh()};
-  row2.append(prev,add);box.append(h('div','phint','왼·른 모두 여러 명 고를 수 있어요. 안 고른 쪽은 전체예요.'),wrap,row2,chips);
+  row2.append(prev,add);
+  box.append(h('div','phint','왼·른 모두 여러 명 고를 수 있어요. 안 고른 쪽은 전체예요.'),wrap,row2,chips);
+  mkNames(kind,box);
   refresh();
   return draw;
 }
@@ -401,9 +446,9 @@ const drawCps=mkPicker('cps',3),drawMines=mkPicker('mines',3);
 try{
   const p=JSON.parse(localStorage.getItem('szn-rc-profile')||'{}');
   PF.forEach(k=>{if(typeof p[k]==='string')$(k).value=p[k].slice(0,40)});
-  picked.cps=validCps(p.cps,3);picked.mines=validCps(p.mines,3);
+  picked.cps=validCps(p.cps,3);picked.mines=validCps(p.mines,3);picked.cpsN=validCps(p.cpsN,3);picked.minesN=validCps(p.minesN,3);
 }catch(e){}
-drawCps();drawMines();
+drawCps();drawMines();drawers.forEach(f=>f());
 function ready(){return G1.some(t=>sel.has(t))&&G2.some(t=>sel.has(t))}
 function syncHome(){
   for(const t of ALL)chipEls[t].setAttribute('aria-pressed',sel.has(t));
@@ -416,7 +461,7 @@ function syncHome(){
 }
 function myProfile(){
   const p={a:clean($('f1').value,20),b:clean($('f2').value,20),c:clean($('f3').value,20)};
-  if(sel.has('알페스')){p.cps=picked.cps.slice();p.mines=picked.mines.slice();p.mine=clean($('f5').value,40)}
+  if(sel.has('알페스')){p.cps=validCps(picked.cps.concat(picked.cpsN),6);p.mines=validCps(picked.mines.concat(picked.minesN),6);p.mine=clean($('f5').value,40)}
   return p;
 }
 
@@ -448,7 +493,7 @@ function connect(){
     for(const o of Array.isArray(d.others)?d.others:[]){
       const p=o.p||{};
       members.set(o.k,{nick:clean(o.nick,28)||'익명',tags:Array.isArray(o.tags)?o.tags.filter(t=>ALL.includes(t)):[],
-        p:{a:clean(p.a,20),b:clean(p.b,20),c:clean(p.c,20),cps:validCps(p.cps,3),mines:validCps(p.mines,3),mine:clean(p.mine,40)}});
+        p:{a:clean(p.a,20),b:clean(p.b,20),c:clean(p.c,20),cps:validCps(p.cps,6),mines:validCps(p.mines,6),mine:clean(p.mine,40)}});
     }
     enterChat(members.size>=3?4:2);
   });
