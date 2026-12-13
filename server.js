@@ -93,6 +93,15 @@ function dropClient(c) {
   clients.delete(c.id);
 }
 
+function cleanTags(v) { return Array.isArray(v) ? [...new Set(v.filter(t => TAGS.includes(t)))] : []; }
+function applyProfile(c, body, tags) {
+  const p = body.p && typeof body.p === 'object' ? body.p : {};
+  c.tags = tags;
+  c.nick = clean(body.nick, 24) || '익명';
+  c.p = { a: clean(p.a, 20), b: clean(p.b, 20), c: clean(p.c, 20), cp: '', mine: '' };
+  if (tags.includes('알페스')) { c.p.cp = clean(p.cp, 30); c.p.mine = clean(p.mine, 40); }
+}
+
 function others(c) { return c.room ? c.room.members.filter(m => m !== c) : []; }
 
 function broadcastStats() {
@@ -105,8 +114,19 @@ setInterval(broadcastStats, 4000);
 setInterval(() => { for (const c of clients.values()) { try { c.res.write(': ping\n\n'); } catch (e) {} } }, 20000);
 
 // ───────────── 사찾 공간 (익명 게시판) ─────────────
-let board = { posts: [] };
-try { board = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); if (!Array.isArray(board.posts)) board = { posts: [] }; } catch (e) { /* 새로 시작 */ }
+let board = { posts: [], requests: [] };
+try { board = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); if (!Array.isArray(board.posts)) board = { posts: [], requests: [] }; } catch (e) { /* 새로 시작 */ }
+if (!Array.isArray(board.requests)) board.requests = [];
+const REQ_TTL = 48 * 3600 * 1000; // 대화 요청은 48시간 동안 유효
+const fresh = r => Date.now() - r.t < REQ_TTL;
+// 나에게 온, 아직 답하지 않은 대화 요청
+function pendingFor(tok) {
+  return board.requests.filter(r => r.to === tok && r.status === 'pending' && fresh(r) && board.posts.some(p => p.id === r.postId && !p.hidden));
+}
+function pushInbox(tok) {
+  const n = pendingFor(tok).length;
+  for (const c of clients.values()) if (c.tok === tok) send(c, 'inbox', { n });
+}
 let saveT = null;
 function saveBoard() {
   clearTimeout(saveT);
@@ -146,7 +166,12 @@ function boardApi(url, body, req, res) {
     const comments = p.comments.filter(c => !c.hidden).map(c => {
       let label = '글쓴이';
       if (c.tok !== p.tok) { if (!anon.has(c.tok)) anon.set(c.tok, anon.size + 1); label = '익명' + anon.get(c.tok); }
-      return { id: c.id, body: c.body, t: c.t, label, mine: c.tok === tok };
+      const out = { id: c.id, body: c.body, t: c.t, label, mine: c.tok === tok };
+      if (p.tok === tok && c.tok !== p.tok) {
+        const rq = [...board.requests].reverse().find(r => r.postId === p.id && r.cid === c.id && r.from === tok);
+        out.req = rq ? (rq.status === 'pending' && !fresh(rq) ? 'expired' : rq.status) : null;
+      }
+      return out;
     });
     return json({ post: { id: p.id, title: p.title, body: p.body, nick: p.nick, t: p.t, mine: p.tok === tok }, comments });
   }
@@ -170,6 +195,35 @@ function boardApi(url, body, req, res) {
     saveBoard();
     return json({ ok: 1 });
   }
+  if (url === '/board/request') { // 글쓴이가 댓글 단 사람 한 명에게 대화 요청
+    const p = findPost(clean(body.id, 20));
+    if (!p || p.tok !== tok) return res.writeHead(403).end();
+    const cm = p.comments.find(c => c.id === clean(body.cid, 20) && !c.hidden);
+    if (!cm || cm.tok === p.tok) return res.writeHead(404).end();
+    if (board.requests.some(r => r.postId === p.id && r.from === tok && r.to === cm.tok && r.status === 'pending' && fresh(r))) return json({ ok: 1, dup: 1 });
+    if (board.requests.filter(r => r.from === tok && r.status === 'pending' && fresh(r)).length >= 20) return res.writeHead(429).end();
+    if (limited('req:' + tok, 3000)) return res.writeHead(429).end();
+    board.requests.push({ id: rid(), postId: p.id, cid: cm.id, from: tok, to: cm.tok, t: Date.now(), status: 'pending' });
+    board.requests = board.requests.filter(r => fresh(r) || r.status !== 'pending').slice(-2000);
+    saveBoard();
+    pushInbox(cm.tok);
+    return json({ ok: 1 });
+  }
+  if (url === '/board/inbox') {
+    const requests = pendingFor(tok).sort((a, b) => b.t - a.t).map(r => {
+      const p = board.posts.find(x => x.id === r.postId);
+      return { rid: r.id, title: p.title, t: r.t };
+    });
+    return json({ requests });
+  }
+  if (url === '/board/decline') {
+    const r = board.requests.find(x => x.id === clean(body.rid, 20) && x.to === tok && x.status === 'pending');
+    if (!r) return res.writeHead(404).end();
+    r.status = 'declined';
+    saveBoard();
+    pushInbox(tok);
+    return json({ ok: 1 });
+  }
   if (url === '/board/delete') {
     const id = clean(body.id, 20), cid = clean(body.cid, 20);
     const idx = board.posts.findIndex(p => p.id === id);
@@ -182,6 +236,7 @@ function boardApi(url, body, req, res) {
     } else {
       if (p.tok !== tok) return res.writeHead(403).end();
       board.posts.splice(idx, 1);
+      board.requests = board.requests.filter(r => r.postId !== id);
     }
     saveBoard();
     return json({ ok: 1 });
@@ -254,7 +309,7 @@ const server = http.createServer((req, res) => {
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no'
     });
-    const c = { id: crypto.randomBytes(16).toString('hex'), res, state: 'idle', tags: [], nick: '', p: {}, since: 0, room: null, k: 0, times: [], photoTimes: [], typeAt: 0 };
+    const c = { id: crypto.randomBytes(16).toString('hex'), res, state: 'idle', tok: null, identAt: 0, tags: [], nick: '', p: {}, since: 0, room: null, k: 0, times: [], photoTimes: [], typeAt: 0 };
     clients.set(c.id, c);
     res.write('retry: 2000\n\n');
     send(c, 'hello', { id: c.id, online: clients.size });
@@ -276,14 +331,33 @@ const server = http.createServer((req, res) => {
         if (c.state === 'chat') return res.writeHead(409).end();
         const tags = Array.isArray(body.tags) ? [...new Set(body.tags.filter(t => TAGS.includes(t)))] : [];
         if (!tags.some(t => G1.includes(t)) || !tags.some(t => G2.includes(t))) return res.writeHead(400).end();
-        const p = body.p || {};
-        c.tags = tags;
-        c.nick = clean(body.nick, 24) || '익명';
-        c.p = { a: clean(p.a, 20), b: clean(p.b, 20), c: clean(p.c, 20), cp: '', mine: '' };
-        if (tags.includes('알페스')) { c.p.cp = clean(p.cp, 30); c.p.mine = clean(p.mine, 40); }
+        applyProfile(c, body, tags);
         if (c.state !== 'wait') c.since = Date.now();
         c.state = 'wait';
         if (!tryMatch(c)) send(c, 'stats', { online: clients.size, waiting: waitingCountFor(c) });
+        return ok();
+      }
+      if (url === '/api/identify') { // 이 접속이 어느 사찾 사용자인지 알려줌 (받은 요청 알림용)
+        const u = typeof body.uid === 'string' && /^[a-f0-9]{32}$/.test(body.uid) ? body.uid : null;
+        if (!u) return res.writeHead(400).end();
+        c.tok = tokOf(u); c.identAt = Date.now();
+        if (c.state !== 'chat') applyProfile(c, body, cleanTags(body.tags));
+        send(c, 'inbox', { n: pendingFor(c.tok).length });
+        return ok();
+      }
+      if (url === '/api/accept') { // 받은 대화 요청 수락 → 1:1 채팅 시작
+        if (!c.tok) return res.writeHead(400).end();
+        const r = board.requests.find(x => x.id === clean(body.rid, 20) && x.to === c.tok && x.status === 'pending' && fresh(x));
+        if (!r) return res.writeHead(404).end();
+        if (c.state === 'chat') return res.writeHead(409).end();
+        applyProfile(c, body, cleanTags(body.tags));
+        let author = null;
+        for (const o of clients.values()) if (o !== c && o.tok === r.from && o.state !== 'chat' && (!author || o.identAt > author.identAt)) author = o;
+        if (!author) return res.writeHead(409).end(); // 글쓴이가 접속 중이 아니거나 다른 대화 중
+        r.status = 'accepted';
+        saveBoard();
+        createRoom([author, c]);
+        pushInbox(c.tok);
         return ok();
       }
       if (url === '/api/cancel') {

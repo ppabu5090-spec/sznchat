@@ -32,6 +32,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 <style>
 #s-home{padding:10px 18px 0}
 .topbar{display:flex;justify-content:flex-end}
+.reqbar{width:100%;min-height:46px;border:1.5px solid var(--g1);background:var(--soft);border-radius:14px;margin:4px 0 8px;font-size:16px}
 .hero{text-align:center;padding:2px 0 16px}
 .hero svg{width:54px;height:54px;color:var(--g1)}
 .hero h1{font-size:34px;line-height:1.2;margin-top:8px;letter-spacing:-.5px}
@@ -58,6 +59,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .hint{text-align:center;font-size:14px;color:var(--muted);min-height:21px;margin-bottom:6px}
 </style>
 <div class="topbar"><button class="tiny" id="boardBtn" type="button">사찾</button></div>
+<button class="reqbar" id="reqBar" type="button" hidden></button>
 <header class="hero">
 <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
 <h1>시즈니 랜덤 채팅</h1>
@@ -184,10 +186,20 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .cform .send{height:46px}
 .form{display:grid;gap:12px;margin-top:12px}
 .err{color:var(--warn);font-size:14px;min-height:20px}
+.rq{background:var(--soft);border:1.5px solid var(--g1);border-radius:16px;padding:12px 14px;margin-bottom:10px}
+.rq .t{overflow-wrap:anywhere}
+.rq .s{color:var(--muted);font-size:14px;margin:2px 0 8px}
+.rq .b{display:flex;gap:8px}
+.rq .b button{flex:1;height:44px;border-radius:12px;font-size:16px}
+.rq .acc{border:0;background:var(--g1);color:var(--g1i)}
+.rq .dec{border:1.5px solid var(--line);background:var(--card)}
+.rq .msg{color:var(--warn);font-size:14px;margin-top:6px}
+.cm .st{color:var(--muted);font-size:14px;padding:0 6px}
 </style>
 <div class="bar"><button class="tiny" id="bBack" type="button">← 처음으로</button><button class="tiny" id="bRefresh" type="button">새로고침</button></div>
 <h1 style="font-size:26px">사찾 공간</h1>
 <p class="bsub">튕겨서 놓친 사람을 익명으로 다시 찾아요. 글과 댓글 모두 익명이에요.</p>
+<div id="bInbox"></div>
 <div class="row"><button class="big" id="bWrite" type="button">찾는 글 쓰기</button></div>
 <div id="bList" aria-live="polite"></div>
 </section>
@@ -232,7 +244,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 const $=id=>document.getElementById(id);
 const G1=['알페스','나페스'],G2=['127','DREAM','WayV','WISH'],ALL=[...G1,...G2];
 const sel=new Set();
-let myId=null,state='home',online=0;
+let myId=null,state='home',online=0,inboxN=0;
 let members=new Map(),me=0,typers=new Map(),lastTypeSent=0;
 const ADJ=['말랑한','반짝이는','상큼한','졸린','든든한','수줍은','느긋한','포근한'];
 const NOUN=['초록잎','새싹','민트','청포도','클로버','개굴이','오이','브로콜리'];
@@ -286,6 +298,7 @@ function connect(){
   es.addEventListener('hello',e=>{
     const d=JSON.parse(e.data),old=myId;
     myId=d.id;online=d.online;
+    identify();
     if(old&&old!==d.id){
       if(state==='wait')postSearch().catch(()=>{});
       else if(state==='chat')chatOver('연결이 끊겨서 대화가 종료됐어요');
@@ -298,8 +311,9 @@ function connect(){
     if(state==='home')setStatus('지금 '+online+'명 접속 중');
     if(state==='wait')$('waitCount').textContent=d.waiting?'조건이 맞는 대기자 '+d.waiting+'명':'아직 조건이 맞는 사람이 없어요. 조금만 기다려 주세요';
   });
+  es.addEventListener('inbox',e=>{inboxN=Number(JSON.parse(e.data).n)||0;syncInbox();if($('s-board').classList.contains('on'))loadInbox()});
   es.addEventListener('matched',e=>{
-    if(state!=='wait')return;
+    if(state==='chat')return;
     const d=JSON.parse(e.data);
     members=new Map();me=Number(d.me)||0;
     for(const o of Array.isArray(d.others)?d.others:[]){
@@ -462,6 +476,46 @@ function goHome(){$('msgs').replaceChildren();state='home';show('home');syncHome
 $('homeBtn').onclick=goHome;
 
 /* ---------- 사찾 공간 ---------- */
+function identify(){
+  if(!myId||typeof uid!=='string'||!uid)return;
+  fetch('/api/identify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:myId,uid,nick:myNick,tags:[...sel],p:myProfile()})}).catch(()=>{});
+}
+function syncInbox(){
+  $('boardBtn').textContent=inboxN?'사찾 ('+inboxN+')':'사찾';
+  const b=$('reqBar');b.hidden=!inboxN;
+  b.textContent='대화 요청이 '+inboxN+'개 왔어요 · 확인하기';
+}
+$('reqBar').onclick=()=>openBoard();
+async function loadInbox(){
+  const box=$('bInbox');
+  try{
+    const d=await bapi('inbox',{});
+    box.replaceChildren();
+    for(const r of d.requests){
+      const c=h('div','rq');
+      c.append(h('div','t','대화 요청이 왔어요'),h('div','s','‘'+r.title+'’ 글을 쓴 분이 대화를 요청했어요 · '+ago(r.t)));
+      const msg=h('div','msg');
+      const row=h('div','b'),yes=h('button','acc','수락하고 대화하기'),no=h('button','dec','거절');
+      yes.type=no.type='button';
+      yes.onclick=async()=>{
+        yes.disabled=true;
+        try{
+          const res=await fetch('/api/accept',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:myId,rid:r.rid,nick:myNick,tags:[...sel],p:myProfile()})});
+          if(res.status===409)msg.textContent='상대가 지금 접속 중이 아니거나 다른 대화 중이에요. 잠시 뒤에 다시 눌러 보세요.';
+          else if(res.status===404){msg.textContent='이미 처리됐거나 만료된 요청이에요.';loadInbox()}
+          else if(!res.ok)msg.textContent='요청을 처리하지 못했어요. 다시 시도해 주세요.';
+        }catch(e){msg.textContent='요청을 처리하지 못했어요. 다시 시도해 주세요.'}
+        yes.disabled=false;
+      };
+      no.onclick=async()=>{
+        if(!await confirmBox('요청을 거절할까요?','상대에게는 거절됐다고만 보여요.','거절'))return;
+        await bapi('decline',{rid:r.rid}).catch(()=>{});loadInbox();
+      };
+      row.append(yes,no);c.append(row,msg);box.append(c);
+    }
+  }catch(e){box.replaceChildren()}
+}
+
 let uid='';
 try{uid=localStorage.getItem('szn-rc-uid')||''}catch(e){}
 if(!/^[a-f0-9]{32}$/.test(uid)){
@@ -481,7 +535,7 @@ let curPost=null;
 function openBoard(){
   if(state==='ended'||state==='chat'){$('msgs').replaceChildren()}
   if(state!=='wait')state='home';
-  show('board');loadList();
+  identify();show('board');loadList();loadInbox();
 }
 async function loadList(){
   const box=$('bList');
@@ -501,7 +555,7 @@ async function loadList(){
 async function openPost(id){
   try{
     const d=await bapi('get',{id});
-    curPost=d.post.id;
+    curPost=d.post.id;const postMine=d.post.mine;
     $('ptTitle').textContent=d.post.title;
     $('ptMeta').textContent='그때 닉네임 '+d.post.nick+' · '+ago(d.post.t);
     $('ptBody').textContent=d.post.body;
@@ -512,6 +566,20 @@ async function openPost(id){
       const row=h('div','cm'),hd=h('div','ch'),who=h('span',null,c.label+' · '+ago(c.t));
       if(c.label==='글쓴이'){who.replaceChildren();const b=h('b',null,'글쓴이');who.append(b,document.createTextNode(' · '+ago(c.t)))}
       const acts=h('span');
+      if(postMine&&c.label!=='글쓴이'){
+        const rq=c.req;
+        if(rq==='pending'||rq==='accepted')acts.append(h('span','st',rq==='pending'?'요청함':'수락됨'));
+        else{
+          const r=h('button','tiny',rq==='declined'?'거절됨 · 다시 요청':rq==='expired'?'다시 요청':'대화 요청');r.type='button';
+          r.onclick=async()=>{
+            if(!await confirmBox('이 분에게 대화를 요청할까요?','수락하면 바로 1:1 채팅이 시작돼요. 이 사이트에 접속해 있어야 연결돼요.','요청 보내기'))return;
+            identify();
+            try{await bapi('request',{id:curPost,cid:c.id})}catch(e){$('cErr').textContent=e.message==='429'?'요청을 너무 많이 보냈어요. 잠시 뒤에 다시 시도해 주세요.':'요청을 보내지 못했어요.';return}
+            openPost(curPost);
+          };
+          acts.append(r);
+        }
+      }
       const b=h('button','tiny',c.mine?'삭제':'신고');b.type='button';
       b.onclick=async()=>{
         if(c.mine){if(!await confirmBox('댓글을 삭제할까요?','삭제하면 되돌릴 수 없어요.','삭제'))return;await bapi('delete',{id:curPost,cid:c.id}).catch(()=>{})}
@@ -525,7 +593,7 @@ async function openPost(id){
   }catch(e){loadList();show('board')}
 }
 $('boardBtn').onclick=openBoard;$('afterBoard').onclick=openBoard;
-$('bBack').onclick=goHome;$('bRefresh').onclick=loadList;
+$('bBack').onclick=goHome;$('bRefresh').onclick=()=>{loadList();loadInbox()};
 $('pBack').onclick=()=>{show('board');loadList()};
 $('bWrite').onclick=()=>{$('wTitle').value='';$('wBody').value='';$('wNick').value=myNick;$('wErr').textContent='';show('write')};
 $('wBack').onclick=()=>show('board');
@@ -552,7 +620,7 @@ $('ptRep').onclick=async()=>{
   await bapi('report',{id:curPost}).catch(()=>{});show('board');loadList();
 };
 
-show('home');syncHome();
+syncInbox();show('home');syncHome();
 </script>
 </body>
 </html>
