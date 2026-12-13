@@ -435,14 +435,14 @@ async function acctApi(url, body, req, res) {
   res.writeHead(404).end();
 }
 
-// ───────────── 공지 · 문의 · 개발자 ─────────────
+// ───────────── 문의 · 개발자 ─────────────
 // 개발자 아이디/비밀번호는 서버 환경변수(DEV_ID, DEV_PW)로만 정해요. 없으면 개발자 로그인은 꺼져 있어요.
 const DEV_ID = process.env.DEV_ID || '', DEV_PW = process.env.DEV_PW || '';
 const devOn = () => DEV_ID.length >= 3 && DEV_PW.length >= 8;
 const DEV_KEY = crypto.createHash('sha256').update('szn-dev|' + DEV_ID + '|' + DEV_PW).digest();
 const SITE_FILE = path.join(__dirname, 'data', 'site.json');
-let site = { notices: [], threads: {} };
-try { const s = JSON.parse(fs.readFileSync(SITE_FILE, 'utf8')); if (s && s.notices && s.threads) site = s; } catch (e) { /* 처음이면 비어 있어요 */ }
+let site = { threads: {} };
+try { const s = JSON.parse(fs.readFileSync(SITE_FILE, 'utf8')); if (s && s.threads) site = { threads: s.threads }; } catch (e) { /* 처음이면 비어 있어요 */ }
 let siteT = null;
 function saveSite() {
   if (siteT) return;
@@ -519,19 +519,6 @@ function siteApi(url, body, req, res) {
       saveSite(); pushInq(th.tok);
       return sendJson(res, 200, { ok: 1 });
     }
-    if (url === '/site/dev/notice') {
-      const title = clean(body.title, 40), text = cleanMulti(body.body, 1500);
-      if (!title || !text) return res.writeHead(400).end();
-      site.notices.unshift({ id: rid(), title, body: text, at: Date.now() });
-      site.notices = site.notices.slice(0, 50);
-      saveSite();
-      return sendJson(res, 200, { ok: 1 });
-    }
-    if (url === '/site/dev/notice/delete') {
-      site.notices = site.notices.filter(n => n.id !== clean(body.id, 20));
-      saveSite();
-      return sendJson(res, 200, { ok: 1 });
-    }
   }
   res.writeHead(404).end();
 }
@@ -575,8 +562,7 @@ const HEADERS = {
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8', 'no-cache'],
   '/index.html': ['index.html', 'text/html; charset=utf-8', 'no-cache'],
-  '/font.woff': ['font.woff', 'font/woff', 'public, max-age=604800'],
-  '/notice.woff': ['notice.woff', 'font/woff', 'public, max-age=604800']
+  '/font.woff': ['font.woff', 'font/woff', 'public, max-age=604800']
 };
 
 const server = http.createServer((req, res) => {
@@ -614,7 +600,6 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (req.method === 'GET' && url === '/site/notices') return sendJson(res, 200, { list: site.notices.slice(0, 30), dev: devOn() });
   if (req.method === 'POST' && url.startsWith('/site/')) return readJSON(req, res, 4096, body => siteApi(url, body, req, res));
   if (req.method === 'POST' && url.startsWith('/acct/')) {
     return readJSON(req, res, 2048, body => acctApi(url, body, req, res).catch(() => res.headersSent || res.writeHead(500).end()));
