@@ -41,6 +41,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .status.bad{color:var(--warn)}
 .chips{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .chip{min-height:54px;border-radius:16px;border:1.5px solid var(--line);background:var(--bg);font-size:19px;display:flex;align-items:center;justify-content:center;gap:6px;transition:background .15s,border-color .15s}
+.chip:disabled{opacity:.35}
 .chip[aria-pressed=true]{background:var(--g1);border-color:var(--g1);color:var(--g1i)}
 .chip[aria-pressed=true]::before{content:"✓"}
 .linkbtn{background:none;border:0;color:var(--g1);font-size:16px;text-decoration:underline;text-underline-offset:3px;padding:8px;display:block;margin:0 auto 8px}
@@ -93,6 +94,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 </header>
 <div class="status" id="status" role="status">서버에 연결하는 중…</div>
 <div class="block"><h2>나이 <small>같은 쪽끼리만 연결돼요</small></h2><div class="chips" id="ag"></div></div>
+<div class="block"><h2 style="display:none">상대</h2><div class="chips" id="aw" hidden></div></div>
 <div class="block"><h2>몇 명이서 얘기할까요?</h2><div class="chips" id="gm"></div></div>
 <div class="block"><h2>어느 쪽이에요? <small>(하나 이상)</small></h2><div class="chips" id="g1"></div></div>
 <div class="block"><h2>어떤 팀이에요? <small>(하나 이상)</small></h2><div class="chips" id="g2"></div></div>
@@ -273,7 +275,10 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 const $=id=>document.getElementById(id);
 const G1=['알페스','나페스'],G2=['127','DREAM','WayV','WISH'],ALL=[...G1,...G2];
 const sel=new Set();
-let age=null;try{const a=localStorage.getItem('szn-rc-age');if(a==='minor'||a==='adult')age=a}catch(e){}
+const AGES=[['minor','미성년자'],['adult','성인'],['hidden','비공개']];
+const okWant=a=>[a];
+let age=null,want=new Set();try{const a=localStorage.getItem('szn-rc-age');if(AGES.some(x=>x[0]===a)){age=a;JSON.parse(localStorage.getItem('szn-rc-want')||'[]').forEach(w=>okWant(a).includes(w)&&want.add(w))}}catch(e){}
+if(age&&!want.size)want.add(age);
 let myId=null,state='home',online=0,inboxN=0,mode=2,chatMode=2;
 let members=new Map(),me=0,typers=new Map(),lastTypeSent=0;
 const ADJ=['말랑한','반짝이는','상큼한','졸린','든든한','수줍은','느긋한','포근한'];
@@ -302,7 +307,16 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('modal').hidden)
 const chipEls={},modeEls={};
 function mkChips(box,list){for(const t of list){const b=h('button','chip',t);b.type='button';b.setAttribute('aria-pressed','false');b.onclick=()=>{sel.has(t)?sel.delete(t):sel.add(t);syncHome()};chipEls[t]=b;$(box).append(b)}}
 mkChips('g1',G1);mkChips('g2',G2);
-const ageEls={};for(const [v,label] of [['minor','미성년자'],['adult','성인']]){const b=h('button','chip',label);b.type='button';b.onclick=()=>{age=v;try{localStorage.setItem('szn-rc-age',v)}catch(e){}syncHome()};ageEls[v]=b;$('ag').append(b)}
+const ageEls={},wantEls={};
+function saveAge(){try{localStorage.setItem('szn-rc-age',age||'');localStorage.setItem('szn-rc-want',JSON.stringify([...want]))}catch(e){}}
+for(const [v,label] of AGES){
+  const b=h('button','chip',label);b.type='button';
+  b.onclick=()=>{age=v;want=new Set([...want].filter(w=>okWant(v).includes(w)));if(!want.size)want.add(v);saveAge();syncHome()};
+  ageEls[v]=b;$('ag').append(b);
+  const w=h('button','chip',label);w.type='button';
+  w.onclick=()=>{if(!age||!okWant(age).includes(v))return;if(want.has(v)){if(want.size>1)want.delete(v)}else want.add(v);saveAge();syncHome()};
+  wantEls[v]=w;$('aw').append(w);
+}
 for(const [v,label] of [[2,'1:1'],[4,'4명']]){const b=h('button','chip',label);b.type='button';b.onclick=()=>{mode=v;syncHome()};modeEls[v]=b;$('gm').append(b)}
 $('allBtn').onclick=()=>{if(sel.size===ALL.length)sel.clear();else ALL.forEach(t=>sel.add(t));syncHome()};
 const PF=['f1','f2','f3','f5'];
@@ -461,15 +475,16 @@ try{
   picked.cps=validCps(p.cps,3);picked.mines=validCps(p.mines,3);picked.cpsN=validCps(p.cpsN,3);picked.minesN=validCps(p.minesN,3);
 }catch(e){}
 drawCps();drawMines();drawers.forEach(f=>f());
-function ready(){return !!age&&G1.some(t=>sel.has(t))&&G2.some(t=>sel.has(t))}
+function ready(){return !!age&&want.size>0&&G1.some(t=>sel.has(t))&&G2.some(t=>sel.has(t))}
 function syncHome(){
   for(const t of ALL)chipEls[t].setAttribute('aria-pressed',sel.has(t));
   for(const v in ageEls)ageEls[v].setAttribute('aria-pressed',age===v);
+  for(const v in wantEls){const on=!!age&&okWant(age).includes(v);wantEls[v].disabled=!on;wantEls[v].setAttribute('aria-pressed',on&&want.has(v))}
   for(const v in modeEls)modeEls[v].setAttribute('aria-pressed',mode==v);
   $('allBtn').textContent=sel.size===ALL.length?'전체 해제':'전체 선택';
   $('cpBox').hidden=!sel.has('알페스');
   const a=G1.some(t=>sel.has(t)),b=G2.some(t=>sel.has(t));
-  $('hint').textContent=!age?'미성년자·성인 중 하나를 골라주세요':!a&&!b?'어느 쪽과 팀을 각각 하나 이상 골라주세요':!a?'알페스·나페스 중 하나 이상 골라주세요':!b?'팀을 하나 이상 골라주세요':'';
+  $('hint').textContent=!age?'나이를 골라주세요':!a&&!b?'어느 쪽과 팀을 각각 하나 이상 골라주세요':!a?'알페스·나페스 중 하나 이상 골라주세요':!b?'팀을 하나 이상 골라주세요':'';
   $('startBtn').disabled=!(ready()&&myId);
 }
 function myProfile(){
@@ -479,7 +494,7 @@ function myProfile(){
 }
 
 /* ---------- 서버 연결 (SSE) ---------- */
-function postSearch(){return api('search',{age,mode,tags:[...sel],nick:myNick,p:myProfile()})}
+function postSearch(){return api('search',{age,want:[...want],mode,tags:[...sel],nick:myNick,p:myProfile()})}
 function connect(){
   const es=new EventSource('/events');
   es.addEventListener('hello',e=>{

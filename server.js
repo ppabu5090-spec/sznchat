@@ -40,7 +40,14 @@ const clients = new Map();
 
 function has(a, b, list) { return list.some(t => a.tags.includes(t) && b.tags.includes(t)); }
 // 알페스/나페스 중 겹치는 게 있고, 127/DREAM/WayV/WISH 중에서도 겹치는 게 있어야 매칭
-function compat(a, b) { return has(a, b, G1) && has(a, b, G2) && !clash(a, b); }
+const AGES = ['minor', 'adult', 'hidden'];
+// 미성년자는 미성년자끼리, 성인은 성인끼리, 비공개는 비공개끼리만 연결
+function cleanWant(age, w) {
+  const okSet = [age];
+  const out = Array.isArray(w) ? [...new Set(w.filter(x => okSet.includes(x)))] : [];
+  return out;
+}
+function compat(a, b) { return a.want.includes(b.age) && b.want.includes(a.age) && has(a, b, G1) && has(a, b, G2) && !clash(a, b); }
 // 한쪽의 최애 씨피가 상대의 지뢰와 같으면(왼·른 방향까지 같아야 함) 충돌
 function clash(a, b) {
   return a.cps.some(x => b.mines.some(y => cpOverlap(x, y))) || b.cps.some(x => a.mines.some(y => cpOverlap(x, y)));
@@ -402,6 +409,10 @@ const server = http.createServer((req, res) => {
         if (c.state === 'chat') return res.writeHead(409).end();
         const tags = Array.isArray(body.tags) ? [...new Set(body.tags.filter(t => TAGS.includes(t)))] : [];
         if (!tags.some(t => G1.includes(t)) || !tags.some(t => G2.includes(t))) return res.writeHead(400).end();
+        if (!AGES.includes(body.age)) return res.writeHead(400).end();
+        const want = cleanWant(body.age, body.want);
+        if (!want.length) return res.writeHead(400).end();
+        c.age = body.age; c.want = want;
         applyProfile(c, body, tags);
         c.mode = body.mode === 4 ? 4 : 2;
         if (c.state !== 'wait') c.since = Date.now();
