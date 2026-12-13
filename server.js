@@ -139,11 +139,6 @@ function leaveRoom(c, reason) {
   c.room = null; c.state = 'idle';
   if (!room) return;
   room.members = room.members.filter(m => m !== c);
-  if (room.group) { // 단체방은 한 명이 남아도 유지, 모두 나가면 방이 사라져요
-    if (!room.members.length) groups.delete(room.id);
-    else for (const r of room.members) send(r, 'left', { k: c.k, nick: c.dn, remain: room.members.length });
-    return;
-  }
   if (room.members.length < 2) { // 한 명만 남으면 대화 종료
     for (const r of room.members) { r.room = null; r.state = 'idle'; send(r, 'ended', { reason }); }
     room.members = [];
@@ -155,6 +150,7 @@ function leaveRoom(c, reason) {
 function dropClient(c) {
   if (!clients.has(c.id)) return;
   if (c.state === 'chat') leaveRoom(c, 'left');
+  leaveGroup(c);
   clients.delete(c.id);
 }
 
@@ -369,11 +365,12 @@ function userOf(s) {
   if (!e || Date.now() - e.t > SESSION_MS) return null;
   return accts.users[e.uid] || null;
 }
-function recordName(c) { // 로그인한 사람이 랜덤 채팅에서 쓴 익명 이름을 계정에 남겨요
+function recordName(c, name) { // 로그인한 사람이 랜덤 채팅에서 쓴 익명 이름을 계정에 남겨요
   const u = c.user && accts.users[c.user];
-  if (!u || !c.dn) return;
-  u.names = (u.names || []).filter(x => x.n !== c.dn);
-  u.names.unshift({ n: c.dn, t: Date.now() });
+  const nm = name || c.dn;
+  if (!u || !nm) return;
+  u.names = (u.names || []).filter(x => x.n !== nm);
+  u.names.unshift({ n: nm, t: Date.now() });
   u.names = u.names.slice(0, 30);
   saveAccts();
 }
@@ -526,16 +523,24 @@ function siteApi(url, body, req, res) {
 // ───────────── 단체방 (2~10명, 제목·인원 정하기) ─────────────
 const groups = new Map(); // id -> room { group:true, id, title, cap, age, members, nextK }
 const groupInfo = r => ({ id: r.id, title: r.title, cap: r.cap, n: r.members.length });
-function joinGroup(c, r) {
+function joinGroup(c, r) { // 단체방은 1:1 채팅과 따로 동시에 유지돼요 (c.group)
   const k = r.nextK++;
-  c.k = k; c.state = 'chat'; c.room = r; c.tags = []; c.mode = 2;
-  const used = new Set(r.members.map(m => m.dn));
-  c.dn = used.has(c.nick) ? c.nick + '·' + (k + 1) : c.nick;
+  c.gk = k; c.group = r;
+  const used = new Set(r.members.map(m => m.gdn));
+  c.gdn = used.has(c.gnick) ? c.gnick + '·' + (k + 1) : c.gnick;
   const before = r.members.slice();
   r.members.push(c);
-  for (const o of before) send(o, 'joined', { k, nick: c.dn, remain: r.members.length });
-  send(c, 'matched', { me: k, group: groupInfo(r), others: before.map(o => ({ k: o.k, nick: o.dn, tags: [], p: o.p })) });
-  recordName(c);
+  for (const o of before) send(o, 'gjoined', { k, nick: c.gdn, remain: r.members.length });
+  send(c, 'gmatched', { me: k, group: groupInfo(r), others: before.map(o => ({ k: o.gk, nick: o.gdn })) });
+  recordName(c, c.gdn);
+}
+function leaveGroup(c) {
+  const r = c.group;
+  c.group = null;
+  if (!r) return;
+  r.members = r.members.filter(m => m !== c);
+  if (!r.members.length) groups.delete(r.id);
+  else for (const o of r.members) send(o, 'gleft', { k: c.gk, nick: c.gdn, remain: r.members.length });
 }
 
 // ───────────── HTTP ─────────────
@@ -592,7 +597,7 @@ const server = http.createServer((req, res) => {
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no'
     });
-    const c = { id: crypto.randomBytes(16).toString('hex'), res, state: 'idle', mode: 2, tok: null, identAt: 0, cps: [], mines: [], tags: [], nick: '', p: {}, since: 0, room: null, k: 0, user: null, times: [], photoTimes: [], typeAt: 0 };
+    const c = { id: crypto.randomBytes(16).toString('hex'), res, state: 'idle', mode: 2, tok: null, identAt: 0, cps: [], mines: [], tags: [], nick: '', p: {}, since: 0, room: null, k: 0, group: null, gk: 0, gdn: '', gnick: '', user: null, times: [], photoTimes: [], typeAt: 0 };
     clients.set(c.id, c);
     res.write('retry: 2000\n\n');
     send(c, 'hello', { id: c.id, online: clients.size });
@@ -617,35 +622,61 @@ const server = http.createServer((req, res) => {
       if (typeof body.s === 'string') { const u = userOf(body.s); c.user = u ? u.id : null; }
 
       if (url === '/api/glist') {
-        if (!AGES.includes(body.age)) return res.writeHead(400).end();
-        const list = [...groups.values()].filter(r => r.age === body.age).sort((a, b) => b.id.localeCompare(a.id)).slice(0, 100).map(groupInfo);
+        const list = [...groups.values()].sort((a, b) => b.id.localeCompare(a.id)).slice(0, 100).map(r => ({ ...groupInfo(r), age: r.age })); // 모두 보여 주되, 입장은 같은 나이대만
         return sendJson(res, 200, { list });
       }
       if (url === '/api/gcreate') {
-        if (c.state === 'chat') return res.writeHead(409).end();
+        if (c.group) return res.writeHead(409).end();
         if (!AGES.includes(body.age)) return res.writeHead(400).end();
         const title = clean(body.title, 24), cap = Number(body.cap);
         if (!title || !Number.isInteger(cap) || cap < 2 || cap > 10) return res.writeHead(400).end();
         if (Date.now() - (c.gcAt || 0) < 5000 || groups.size >= 300) return res.writeHead(429).end();
         c.gcAt = Date.now();
-        c.state = 'idle'; c.age = body.age;
-        c.nick = clean(body.nick, 24) || '익명';
-        c.p = { a: '', b: '', c: '', cps: [], mines: [], mine: '' };
+        c.gnick = clean(body.nick, 24) || '익명';
         const r = { group: true, id: Date.now().toString(36) + crypto.randomBytes(3).toString('hex'), title, cap, age: body.age, members: [], nextK: 0 };
         groups.set(r.id, r);
         joinGroup(c, r);
         return ok();
       }
       if (url === '/api/gjoin') {
-        if (c.state === 'chat') return res.writeHead(409).end();
+        if (c.group) return res.writeHead(409).end();
         const r = groups.get(clean(body.gid, 40));
         if (!r) return res.writeHead(404).end();
         if (r.age !== body.age) return res.writeHead(403).end();
         if (r.members.length >= r.cap) return res.writeHead(409).end();
-        c.age = body.age;
-        c.nick = clean(body.nick, 24) || '익명';
-        c.p = { a: '', b: '', c: '', cps: [], mines: [], mine: '' };
+        c.gnick = clean(body.nick, 24) || '익명';
         joinGroup(c, r);
+        return ok();
+      }
+      if (url === '/api/gsend' || url === '/api/gtyping' || url === '/api/gphoto' || url === '/api/gend') {
+        const r = c.group;
+        if (!r) return res.writeHead(409).end();
+        const peers = r.members.filter(m => m !== c);
+        const now = Date.now();
+        if (url === '/api/gend') { leaveGroup(c); return ok(); }
+        if (url === '/api/gtyping') {
+          if (now - c.typeAt < 1000) return ok();
+          c.typeAt = now;
+          for (const o of peers) send(o, 'gtyping', { k: c.gk });
+          return ok();
+        }
+        if (url === '/api/gsend') {
+          c.times = c.times.filter(t => now - t < 10000);
+          if (c.times.length >= 20) return res.writeHead(429).end();
+          c.times.push(now);
+          const t = clean(body.t, 500);
+          if (!t) return res.writeHead(400).end();
+          for (const o of peers) send(o, 'gmsg', { k: c.gk, t });
+          return ok();
+        }
+        c.photoTimes = c.photoTimes.filter(t => now - t < 60000);
+        if (c.photoTimes.length >= 6) return res.writeHead(429).end();
+        const img = body.img, pre = 'data:image/jpeg;base64,';
+        if (typeof img !== 'string' || !img.startsWith(pre) || img.length > 350000) return res.writeHead(400).end();
+        const raw = Buffer.from(img.slice(pre.length), 'base64');
+        if (raw.length < 100 || raw.length > 262144 || raw[0] !== 0xff || raw[1] !== 0xd8 || raw[2] !== 0xff) return res.writeHead(400).end();
+        c.photoTimes.push(now);
+        for (const o of peers) send(o, 'gphoto', { k: c.gk, img: pre + raw.toString('base64') });
         return ok();
       }
 

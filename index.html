@@ -32,6 +32,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 <style>
 #s-home{padding:10px 18px 0}
 .subrow{display:flex;justify-content:center;gap:14px;margin-bottom:8px}
+.gban{width:100%;border:1.5px solid var(--g1);background:var(--soft);border-radius:14px;padding:10px 14px;margin-bottom:6px;font-size:16px;color:var(--ink)}
 .topbar{display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
 .topbar .l{justify-self:start}.topbar .r{justify-self:end}
 .reqbar{width:100%;min-height:46px;border:1.5px solid var(--g1);background:var(--soft);border-radius:14px;margin:4px 0 8px;font-size:16px}
@@ -95,6 +96,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 <p>로그인 없이 익명으로, 같은 덕질 상대와 대화해요</p>
 </header>
 <div class="status" id="status" role="status">서버에 연결하는 중…</div>
+<button class="gban" id="gBanner" type="button" hidden></button>
 <div class="subrow"><button class="tiny" id="inqBtn" type="button">개발자에게 문의</button></div>
 <div class="block"><h2>나이 <small>같은 쪽끼리만 연결돼요</small></h2><div class="chips" id="ag"></div></div>
 <div id="aw" hidden></div>
@@ -138,7 +140,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .form select{width:100%;height:46px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);padding:0 10px;font-size:17px}
 </style>
 <div class="sbar"><button class="tiny" id="gBack" type="button">← 처음으로</button><h1>단체방</h1><button class="tiny" id="gRefresh" type="button">새로고침</button></div>
-<div class="block"><h2>나이 <small>같은 쪽끼리만 만나요</small></h2><div class="chips" id="gAge"></div></div>
+<div class="block"><h2>내 나이 <small>같은 쪽 방에만 들어갈 수 있어요</small></h2><div class="chips" id="gAge"></div></div>
 <div class="glist" id="gList"></div>
 <div class="block form">
 <h2>방 만들기</h2>
@@ -233,6 +235,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 <div class="tagrow" id="waitTags"></div>
 <p class="sub" id="waitCount"></p>
 <button class="ghost" id="cancelBtn" type="button">취소</button>
+<button class="tiny" id="toG2" type="button" hidden>단체방 보기</button>
 </section>
 
 <section id="s-chat" class="screen">
@@ -275,7 +278,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .after .ghost{flex:none}
 .after .tiny{width:100%;text-align:center}
 </style>
-<div class="chead"><div class="who"><div class="nick" id="pNick"></div><div class="common" id="pCommon"></div></div><button class="endbtn" id="endBtn" type="button">대화 종료</button></div>
+<div class="chead"><div class="who"><div class="nick" id="pNick"></div><div class="common" id="pCommon"></div></div><button class="tiny" id="toG" type="button" hidden>단체방</button><button class="endbtn" id="endBtn" type="button">대화 종료</button></div>
 <details class="pcard" id="pCard" open><summary id="pSum">상대 프로필</summary><div id="pBody"></div></details>
 <div class="msgs" id="msgs" aria-live="polite"></div>
 <div class="typing" id="typing" aria-live="polite"></div>
@@ -286,6 +289,19 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 <button class="send" type="submit">전송</button>
 </form>
 <div class="after" id="after" hidden><button class="big" id="againBtn" type="button">새 상대 찾기</button><button class="ghost" id="homeBtn" type="button">처음으로</button><button class="tiny" id="afterBoard" type="button">전에 얘기하던 사람 찾기 (사찾)</button></div>
+</section>
+
+<section id="s-gchat" class="screen">
+<style>#s-gchat{height:100dvh;min-height:0}.chead .tiny{flex:none}</style>
+<div class="chead"><button class="tiny" id="gcBack" type="button" aria-label="나가지 않고 닫기">←</button><div class="who"><div class="nick" id="gcTitle"></div><div class="common" id="gcMem"></div></div><button class="tiny" id="toC" type="button" hidden>1:1 채팅</button><button class="endbtn" id="gcLeave" type="button">방 나가기</button></div>
+<div class="msgs" id="gmsgs" aria-live="polite"></div>
+<div class="typing" id="gtyping" aria-live="polite"></div>
+<form class="comp" id="gcomp">
+<button class="photo" id="gPhotoBtn" type="button" aria-label="사진 보내기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10.5" r="1.6"/><path d="m21 16-5-4.5L8 19"/></svg></button>
+<input type="file" id="gPhotoIn" accept="image/*" hidden>
+<input type="text" id="gMsgIn" maxlength="500" autocomplete="off" placeholder="메시지 입력" aria-label="메시지">
+<button class="send" type="submit">전송</button>
+</form>
 </section>
 
 <section id="s-board" class="screen">
@@ -602,6 +618,7 @@ function connect(){
     myId=d.id;online=d.online;
     identify();
     if(old&&old!==d.id){
+      if(G){const was=G.title;gClear();setStatus('연결이 끊겨서 단체방 \''+was+'\'에서 나왔어요',true)}
       if(state==='wait')postSearch().catch(()=>{});
       else if(state==='chat')chatOver('연결이 끊겨서 대화가 종료됐어요');
     }
@@ -640,6 +657,38 @@ function connect(){
     if(state!=='chat')return;
     const k=JSON.parse(e.data).k;if(!members.has(k))return;
     clearTimeout(typers.get(k));typers.set(k,setTimeout(()=>clearTyper(k),3500));showTyping();
+  });
+  es.addEventListener('gmatched',e=>{
+    const d=JSON.parse(e.data);
+    if(!d.group)return;
+    G={title:clean(d.group.title,24),cap:Number(d.group.cap)||10,me:d.me,members:new Map(),unread:0};
+    for(const o of Array.isArray(d.others)?d.others:[])G.members.set(o.k,{nick:clean(o.nick,28)||'익명'});
+    $('gmsgs').replaceChildren();gTypers.clear();
+    gSys('단체방에 입장했어요! 실명·연락처 같은 개인정보는 조심해서 나눠요.');
+    openG();
+  });
+  es.addEventListener('gjoined',e=>{
+    if(!G)return;const d=JSON.parse(e.data),nick=clean(d.nick,28)||'익명';
+    G.members.set(d.k,{nick});gSys(nick+'님이 들어왔어요');gHead();syncG();gNote();
+  });
+  es.addEventListener('gleft',e=>{
+    if(!G)return;const d=JSON.parse(e.data),m=G.members.get(d.k);
+    G.members.delete(d.k);clearTimeout(gTypers.get(d.k));gTypers.delete(d.k);gShowTyping();
+    gSys((m?m.nick:'누군가')+'님이 나갔어요');gHead();syncG();
+  });
+  es.addEventListener('gmsg',e=>{
+    if(!G)return;const d=JSON.parse(e.data),m=G.members.get(d.k);
+    gAddMsg('them',clean(d.t,500),m?m.nick:'익명');
+    clearTimeout(gTypers.get(d.k));gTypers.delete(d.k);gShowTyping();gNote();
+  });
+  es.addEventListener('gphoto',e=>{
+    if(!G)return;const d=JSON.parse(e.data),m=G.members.get(d.k);
+    if(typeof d.img!=='string'||!d.img.startsWith('data:image/jpeg;base64,'))return;
+    gAddPhoto('them',d.img,m?m.nick:'익명');gNote();
+  });
+  es.addEventListener('gtyping',e=>{
+    if(!G)return;const k=JSON.parse(e.data).k;if(!G.members.has(k))return;
+    clearTimeout(gTypers.get(k));gTypers.set(k,setTimeout(()=>{gTypers.delete(k);gShowTyping()},3500));gShowTyping();
   });
   es.addEventListener('inq',e=>{inqUnread=!!JSON.parse(e.data).unread;syncInqBtn();if($('s-inq').classList.contains('on'))loadInq()});
   es.addEventListener('joined',e=>{
@@ -804,7 +853,7 @@ $('endBtn').onclick=async()=>{
 $('cancelBtn').onclick=()=>{if(state==='wait'){api('cancel',{}).catch(()=>{});state='home';show('home');syncHome()}};
 $('startBtn').onclick=startSearch;
 $('againBtn').onclick=()=>{$('msgs').replaceChildren();startSearch()};
-function goHome(){inGroup=null;$('msgs').replaceChildren();state='home';show('home');syncHome();setStatus('지금 '+online+'명 접속 중')}
+function goHome(){inGroup=null;syncG();$('msgs').replaceChildren();state='home';show('home');syncHome();setStatus('지금 '+online+'명 접속 중')}
 $('homeBtn').onclick=goHome;
 
 /* ---------- 사찾 공간 ---------- */
@@ -1005,21 +1054,23 @@ for(let n=2;n<=10;n++){const o=h('option',null,n+'명');o.value=n;$('gCap').appe
 $('gCap').value='5';
 function drawGroups(list){
   const box=$('gList');box.replaceChildren();
-  if(!age){box.append(h('div','gempty','위에서 나이를 먼저 골라 주세요'));return}
   if(!list.length){box.append(h('div','gempty','열려 있는 방이 없어요. 아래에서 만들어 보세요!'));return}
   for(const g of list){
     const r=h('div','grow'),i=h('div','gi');
-    i.append(h('div','gt',clean(g.title,24)),h('div','gc',g.n+'/'+g.cap+'명'));
-    const b=h('button',null,g.n>=g.cap?'가득 참':'입장');b.type='button';b.disabled=g.n>=g.cap;
+    const ageName=(AGES.find(a=>a[0]===g.age)||[,''])[1];
+    i.append(h('div','gt',clean(g.title,24)),h('div','gc',ageName+' · '+g.n+'/'+g.cap+'명'));
+    const wrong=!age||g.age!==age,full=g.n>=g.cap;
+    const b=h('button',null,full?'가득 참':!age?'나이 선택':wrong?'나이 다름':'입장');b.type='button';b.disabled=full||wrong;
     b.onclick=()=>joinGroupRoom(g.id);
     r.append(i,b);box.append(r);
   }
 }
 function loadGroups(){
-  if(!age||!myId){drawGroups([]);return}
-  api('glist',{age}).then(r=>r.json()).then(j=>drawGroups(Array.isArray(j.list)?j.list:[])).catch(()=>{$('gList').replaceChildren(h('div','gempty','목록을 불러오지 못했어요'))});
+  if(!myId){drawGroups([]);return}
+  api('glist',{}).then(r=>r.json()).then(j=>drawGroups(Array.isArray(j.list)?j.list:[])).catch(()=>{$('gList').replaceChildren(h('div','gempty','목록을 불러오지 못했어요'))});
 }
-function openGroups(){$('gErr').textContent='';syncHome();show('groups');loadGroups()}
+let gTimer=null;
+function openGroups(){$('gErr').textContent='';syncHome();show('groups');loadGroups();clearInterval(gTimer);gTimer=setInterval(()=>{if(!$('s-groups').classList.contains('on')){clearInterval(gTimer);return}loadGroups()},5000)}
 $('groupBtn').onclick=openGroups;
 $('gBack').onclick=goHome;
 $('gRefresh').onclick=loadGroups;
@@ -1107,6 +1158,79 @@ async function sendReply(){
 }
 $('tSend').onclick=sendReply;
 $('tIn').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();sendReply()}});
+
+/* ---------- 단체방 채팅 (1:1과 따로 동시에 유지) ---------- */
+let G=null;
+const gTypers=new Map();
+const oneActive=()=>state==='chat'||state==='wait';
+function syncG(){
+  const on=!!G,un=on&&G.unread>0;
+  $('gBanner').hidden=!on;
+  if(on)$('gBanner').textContent='💬 '+G.title+' ('+(G.members.size+1)+'/'+G.cap+')'+(un?' · 새 메시지 ●':'')+' · 돌아가기';
+  $('toG').hidden=!on;$('toG2').hidden=!on;
+  $('toG').textContent=$('toG2').textContent='단체방'+(un?' ●':'');
+  $('groupBtn').textContent='단체방'+(un?' ●':'');
+}
+function gHead(){
+  if(!G)return;
+  $('gcTitle').textContent=G.title+' ('+(G.members.size+1)+'/'+G.cap+')';
+  $('gcMem').textContent=G.members.size?'멤버: '+[...G.members.values()].map(m=>m.nick).join(', '):'아직 나 혼자예요';
+}
+function openG(){
+  if(!G)return;
+  G.unread=0;gHead();syncG();$('toC').hidden=!oneActive();show('gchat');
+  const b=$('gmsgs');b.scrollTop=b.scrollHeight;
+}
+function gSys(t){gAddMsg('sys',t)}
+function gAddMsg(kind,text,from){
+  const box=$('gmsgs'),near=box.scrollHeight-box.scrollTop-box.clientHeight<80;
+  const d=h('div','m '+kind);
+  if(kind==='them'&&from)d.append(h('span','nm',from));
+  d.append(document.createTextNode(text));box.append(d);
+  if(near||kind==='me')box.scrollTop=box.scrollHeight;
+}
+function gAddPhoto(kind,src,from){
+  const box=$('gmsgs'),near=box.scrollHeight-box.scrollTop-box.clientHeight<80;
+  const d=h('div','m pic '+kind);
+  if(kind==='them'&&from)d.append(h('span','nm',from));
+  const w=h('span','pw'+(kind==='them'?' hide':''));
+  const img=new Image();img.alt='사진';img.src=src;w.append(img);
+  if(kind==='them')w.onclick=()=>w.classList.remove('hide');
+  d.append(w);box.append(d);
+  img.onload=()=>{if(near||kind==='me')box.scrollTop=box.scrollHeight};
+  if(near||kind==='me')box.scrollTop=box.scrollHeight;
+}
+function gShowTyping(){
+  const names=[...gTypers.keys()].map(k=>G&&G.members.get(k)).filter(Boolean).map(m=>m.nick);
+  $('gtyping').textContent=names.length?names.join(', ')+'님이 입력 중…':'';
+}
+function gNote(){if(G&&!$('s-gchat').classList.contains('on')){G.unread++;syncG()}}
+function gClear(){G=null;gTypers.forEach(t=>clearTimeout(t));gTypers.clear();$('gmsgs').replaceChildren();$('gtyping').textContent='';syncG()}
+function gLeaveBack(){if(state==='chat')show('chat');else if(state==='wait')show('wait');else goHome()}
+$('gBanner').onclick=openG;$('toG').onclick=openG;$('toG2').onclick=openG;
+$('toC').onclick=()=>{if(state==='chat')show('chat');else if(state==='wait')show('wait')};
+$('gcBack').onclick=()=>{if(oneActive())gLeaveBack();else{show('home');syncHome()}};
+$('gcLeave').onclick=async()=>{
+  if(!await confirmBox('단체방에서 나갈까요?','나가면 대화 내용은 사라져요.','나가기'))return;
+  api('gend',{}).catch(()=>{});gClear();gLeaveBack();
+};
+$('gcomp').addEventListener('submit',e=>{
+  e.preventDefault();
+  const t=clean($('gMsgIn').value,500);if(!t||!G)return;
+  $('gMsgIn').value='';gAddMsg('me',t);gTypeAt=0;
+  api('gsend',{t}).catch(()=>gSys('전송에 실패했어요. 연결을 확인해 주세요.'));
+});
+let gTypeAt=0;
+$('gMsgIn').addEventListener('input',()=>{const n=Date.now();if(G&&$('gMsgIn').value&&n-gTypeAt>2000){gTypeAt=n;api('gtyping',{}).catch(()=>{})}});
+$('gPhotoBtn').onclick=()=>{if(G)$('gPhotoIn').click()};
+$('gPhotoIn').onchange=async()=>{
+  const f=$('gPhotoIn').files[0];$('gPhotoIn').value='';
+  if(!f||!G)return;
+  if(!f.type.startsWith('image/')){gSys('사진 파일만 보낼 수 있어요.');return}
+  try{const url=await shrink(f);gAddPhoto('me',url);await api('gphoto',{img:url})}
+  catch(e){gSys(e&&e.message==='429'?'사진은 1분에 6장까지 보낼 수 있어요.':'사진을 보내지 못했어요. 다른 사진으로 시도해 주세요.')}
+};
+$('groupBtn').onclick=()=>{if(G)openG();else openGroups()};
 
 syncInbox();show('home');syncHome();
 </script>
